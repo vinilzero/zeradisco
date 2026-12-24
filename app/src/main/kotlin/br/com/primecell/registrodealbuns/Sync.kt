@@ -17,47 +17,94 @@ object Sync {
 
     // ---------- leitura das fontes ----------
 
-    fun fetchListenBrainz(user: String, maxPages: Int): Pair<List<Listen>, Int> {
+    /**
+     * ListenBrainz. O total da conta vem de /listen-count (o "count" da
+     * página de listens é só quantas vieram na página, máx. 1000).
+     * Paginação sem perder escutas de mesmo timestamp na borda: pede
+     * max_ts = mais antigo + 1 e descarta as repetidas da borda.
+     * Falha numa página posterior mantém o que já baixou.
+     */
+    fun fetchListenBrainz(
+        user: String, maxPages: Int, cancelled: () -> Boolean = { false }
+    ): Pair<List<Listen>, Int> {
         val out = mutableListOf<Listen>()
-        var total = 0
         var maxTs = 0L
+        var boundaryTs = -1L
+        val boundarySeen = HashMap<String, Int>()
         for (page in 0 until maxPages) {
+            if (cancelled()) break
             val url = "https://api.listenbrainz.org/1/user/${Net.enc(user)}/listens?count=1000" +
                 if (maxTs > 0) "&max_ts=$maxTs" else ""
-            val (pageListens, pageTotal, oldest) = parseListenBrainzPage(Net.httpGet(url))
-            if (page == 0) total = pageTotal
+            val pageListens = try {
+                parseListenBrainzPage(Net.httpGet(url)).first
+            } catch (e: HttpException) {
+                if (e.code == 404) throw Exception("usuário não encontrado no ListenBrainz: $user")
+                if (out.isEmpty()) throw e else break // mantém o já baixado
+            } catch (e: Exception) {
+                if (out.isEmpty()) throw e else break
+            }
             if (pageListens.isEmpty()) break
-            out.addAll(pageListens)
-            if (pageListens.size < 1000 || oldest == Long.MAX_VALUE) break
-            maxTs = oldest
+            var added = 0
+            for (l in pageListens) {
+                if (l.ts == boundaryTs) {
+                    val k = "${l.artist}|${l.track}|${l.album}"
+                    val left = boundarySeen[k] ?: 0
+                    if (left > 0) { boundarySeen[k] = left - 1; continue }
+                }
+                out.add(l); added++
+            }
+            val oldest = pageListens.minOfOrNull { it.ts } ?: 0L
+            if (pageListens.size < 1000 || oldest <= 0L || added == 0) break
+            boundaryTs = oldest
+            boundarySeen.clear()
+            for (l in out) if (l.ts == oldest) {
+                val k = "${l.artist}|${l.track}|${l.album}"
+                boundarySeen[k] = (boundarySeen[k] ?: 0) + 1
+            }
+            maxTs = oldest + 1
         }
-        if (total <= 0) total = out.size
+        var total = out.size
+        try {
+            val countJson = Net.httpGet(
+                "https://api.listenbrainz.org/1/user/${Net.enc(user)}/listen-count"
+            )
+            val c = JSONObject(countJson).optJSONObject("payload")?.optInt("count", 0) ?: 0
+            if (c > 0) total = maxOf(c, out.size)
+        } catch (e: Exception) { /* total aproximado pelo que leu */ }
         return out to total
     }
 
-    fun fetchLibreFm(user: String, maxPages: Int): Pair<List<Listen>, Int> {
+    fun fetchLibreFm(
+        user: String, maxPages: Int, cancelled: () -> Boolean = { false }
+    ): Pair<List<Listen>, Int> {
         val out = mutableListOf<Listen>()
         var total = 0
         for (page in 1..maxPages) {
+            if (cancelled()) break
             val url = "https://libre.fm/2.0/?method=user.getrecenttracks" +
                 "&user=${Net.enc(user)}&format=json&limit=200&page=$page"
-            val (pageListens, pageTotal, totalPages) = parseLibreFmPage(Net.httpGet(url))
+            val (pageListens, pageTotal, totalPages) = try {
+                parseLibreFmPage(Net.httpGet(url))
+            } catch (e: Exception) {
+                if (out.isEmpty()) throw e else break // mantém o já baixado
+            }
             if (page == 1) total = pageTotal
-            if (pageListens.isEmpty() && totalPages <= page) break
             out.addAll(pageListens)
             if (page >= totalPages) break
         }
         if (total <= 0) total = out.size
-        return out to total
+        return out to maxOf(total, out.size)
     }
 
-    /** Parsing puro (testável) de uma página do ListenBrainz. */
+    /** Parsing puro (testável). Segundo valor = quantas vieram NA PÁGINA. */
     fun parseListenBrainzPage(json: String): Triple<List<Listen>, Int, Long> {
-        val payload = JSONObject(json).optJSONObject("payload")
-            ?: return Triple(emptyList(), 0, Long.MAX_VALUE)
-        val total = payload.optInt("count", 0)
+        val root = JSONObject(json)
+        if (root.has("error")) throw Exception(root.optString("error", "erro no ListenBrainz"))
+        val payload = root.optJSONObject("payload")
+            ?: throw Exception("resposta inesperada do ListenBrainz")
+        val pageCount = payload.optInt("count", 0)
         val listens = payload.optJSONArray("listens")
-            ?: return Triple(emptyList(), total, Long.MAX_VALUE)
+            ?: return Triple(emptyList(), pageCount, Long.MAX_VALUE)
         val out = mutableListOf<Listen>()
         var oldest = Long.MAX_VALUE
         for (i in 0 until listens.length()) {
@@ -71,15 +118,17 @@ object Sync {
             val dur = meta.optJSONObject("additional_info")?.optLong("duration_ms", 0) ?: 0
             out.add(Listen(artist, track, meta.optString("release_name", ""), ts, dur))
         }
-        return Triple(out, total, oldest)
+        return Triple(out, pageCount, oldest)
     }
 
     /** Parsing puro (testável) de uma página do Libre.fm (GNU FM). */
     fun parseLibreFmPage(json: String): Triple<List<Listen>, Int, Int> {
         val root = JSONObject(json)
-        if (root.has("error")) throw Exception(root.optString("message", "erro no Libre.fm"))
+        if (root.has("error")) throw Exception(
+            root.optString("message", "usuário não encontrado no Libre.fm")
+        )
         val recent = root.optJSONObject("recenttracks")
-            ?: return Triple(emptyList(), 0, 1)
+            ?: throw Exception("resposta inesperada do Libre.fm")
         val attr = recent.optJSONObject("@attr")
         val total = attr?.optString("total", "0")?.toIntOrNull() ?: 0
         val totalPages = attr?.optString("totalPages", "1")?.toIntOrNull() ?: 1
@@ -103,85 +152,138 @@ object Sync {
         return Triple(out, total, totalPages)
     }
 
-    fun fetch(store: Store, full: Boolean): Pair<List<Listen>, Int> {
+    fun fetch(
+        store: Store, full: Boolean, cancelled: () -> Boolean = { false }
+    ): Pair<List<Listen>, Int> {
         return if (store.syncSource == "librefm") {
-            fetchLibreFm(store.libreUser.trim(), if (full) 100 else 5)
+            fetchLibreFm(store.libreUser.trim(), if (full) 100 else 5, cancelled)
         } else {
-            fetchListenBrainz(store.lbUser.trim(), if (full) 20 else 2)
+            fetchListenBrainz(store.lbUser.trim(), if (full) 20 else 2, cancelled)
         }
     }
 
     // ---------- aplicação no registro ----------
 
     /**
-     * Marca faixas ouvidas e atualiza Descobertas. Devolve quantas faixas
-     * foram marcadas agora e quantos artistas novos entraram em Descobertas.
-     * Artista detectado NUNCA entra sozinho em Bandas/Conquistas.
+     * Marca faixas ouvidas e atualiza Descobertas.
+     *
+     * Casamento: usa o álbum da escuta quando ele bate com um álbum
+     * registrado (título igual em álbuns diferentes não marca todos);
+     * sem álbum que bata, só marca se o título for único na banda e a
+     * escuta não vier de ao vivo/coletânea. Homônimos registrados: o
+     * álbum decide; sem álbum, marca em todos (nunca só um arbitrário).
+     *
+     * [fullWindow]: leitura completa recalcula Descobertas (quem caiu
+     * abaixo de 5 sai, contagem é a da janela); leitura parcial só
+     * mescla (contagem nunca encolhe, ninguém some).
      */
-    fun applyListens(store: Store, listens: List<Listen>): Result {
-        var marked = 0
-        val bandByKey = HashMap<String, Band>()
-        for (b in store.bands) bandByKey[normKey(b.name)] = b
+    fun applyListens(store: Store, listens: List<Listen>, fullWindow: Boolean = true): Result {
+        synchronized(store.lock) {
+            var marked = 0
+            val bandsByKey = HashMap<String, MutableList<Band>>()
+            for (b in store.bands) bandsByKey.getOrPut(normKey(b.name)) { mutableListOf() }.add(b)
 
-        // marcação
-        for (l in listens) {
-            val band = bandByKey[normKey(l.artist)] ?: continue
-            val trackKey = normKey(l.track)
-            for (album in band.albums) {
-                for (t in album.tracks) {
-                    if (!t.heard && !t.manualOff && normKey(t.title) == trackKey) {
-                        t.heard = true; marked++
+            for (l in listens) {
+                val candidates = bandsByKey[normKey(l.artist)] ?: continue
+                val tk = trackKey(l.track)
+                if (tk.isEmpty()) continue
+                val albumKey = normKey(cleanAlbumTitle(l.album))
+                // 1) álbum da escuta bate com álbum registrado
+                val albumHits = mutableListOf<Track>()
+                if (albumKey.isNotEmpty()) {
+                    for (band in candidates) for (album in band.albums) {
+                        if (normKey(cleanAlbumTitle(album.title)) == albumKey) {
+                            for (t in album.tracks) if (trackKey(t.title) == tk) albumHits.add(t)
+                        }
                     }
                 }
+                val targets: List<Track> = if (albumHits.isNotEmpty()) {
+                    albumHits
+                } else if (l.album.isNotEmpty() && isNonStudio(l.album)) {
+                    emptyList() // ao vivo/coletânea não marca a versão de estúdio
+                } else {
+                    // 2) sem álbum que bata: só título único entre os candidatos
+                    val all = mutableListOf<Track>()
+                    for (band in candidates) for (album in band.albums)
+                        for (t in album.tracks) if (trackKey(t.title) == tk) all.add(t)
+                    if (all.size == 1) all else emptyList()
+                }
+                for (t in targets) {
+                    if (!t.heard && !t.manualOff) { t.heard = true; marked++ }
+                }
             }
-        }
-        // conquistas geradas pela sincronização ganham data (sem celebração aqui)
-        for (b in store.bands) {
-            for (a in b.albums) if (a.complete && a.trophyAt == null) a.trophyAt = todayIso()
-            if (b.complete && b.trophyAt == null) b.trophyAt = todayIso()
-        }
+            // conquistas geradas pela sincronização ganham data (sem celebração)
+            for (b in store.bands) {
+                for (a in b.albums) if (a.complete && a.trophyAt == null) a.trophyAt = todayIso()
+                if (b.complete && b.trophyAt == null) b.trophyAt = todayIso()
+            }
 
-        // Descobertas: 5+ músicas DISTINTAS de artista fora do registro
-        val byArtist = HashMap<String, MutableMap<String, Pair<String, Long>>>()
-        val dispName = HashMap<String, String>()
-        for (l in listens) {
-            val ak = normKey(l.artist)
-            if (bandByKey.containsKey(ak) || store.ignoredArtists.contains(ak)) continue
-            if (!dispName.containsKey(ak)) dispName[ak] = l.artist
-            val tracks = byArtist.getOrPut(ak) { HashMap() }
-            val tk = normKey(l.track)
-            val prev = tracks[tk]
-            if (prev == null || l.ts > prev.second) tracks[tk] = l.track to l.ts
-        }
-        var newDetected = 0
-        val known = store.detected.map { normKey(it.name) }.toMutableSet()
-        for ((ak, tracks) in byArtist) {
-            if (tracks.size < 5) continue
-            val recent = tracks.values.maxOf { it.second }
-            val existing = store.detected.firstOrNull { normKey(it.name) == ak }
-            if (existing != null) {
-                existing.count = tracks.size
-                existing.recentTs = maxOf(existing.recentTs, recent)
-                existing.trackTitles.clear()
-                existing.trackTitles.addAll(tracks.values.map { it.first }.sorted())
-            } else {
-                val d = Detected(dispName[ak] ?: ak, tracks.size, recent)
-                d.trackTitles.addAll(tracks.values.map { it.first }.sorted())
-                store.detected.add(d)
-                if (known.add(ak)) newDetected++
+            // Descobertas: 5+ músicas DISTINTAS de artista fora do registro
+            val byArtist = HashMap<String, MutableMap<String, Pair<String, Long>>>()
+            val dispName = HashMap<String, String>()
+            for (l in listens) {
+                val ak = normKey(l.artist)
+                if (ak.isEmpty() || bandsByKey.containsKey(ak) ||
+                    store.ignoredArtists.contains(ak)
+                ) continue
+                if (!dispName.containsKey(ak)) dispName[ak] = l.artist
+                val tracks = byArtist.getOrPut(ak) { HashMap() }
+                val tk = trackKey(l.track)
+                if (tk.isEmpty()) continue
+                val prev = tracks[tk]
+                if (prev == null || l.ts > prev.second) tracks[tk] = l.track to l.ts
             }
+            var newDetected = 0
+            val qualifying = byArtist.filterValues { it.size >= 5 }
+            for ((ak, tracks) in qualifying) {
+                val recent = tracks.values.maxOf { it.second }
+                val existing = store.detected.firstOrNull { normKey(it.name) == ak }
+                if (existing != null) {
+                    if (fullWindow) {
+                        existing.count = tracks.size
+                        existing.trackTitles.clear()
+                        existing.trackTitles.addAll(tracks.values.map { it.first }.sorted())
+                    } else {
+                        val merged = (existing.trackTitles.map { trackKey(it) }.toSet() +
+                            tracks.keys)
+                        existing.count = maxOf(existing.count, merged.size)
+                        val titles = (existing.trackTitles + tracks.values.map { it.first })
+                            .distinctBy { trackKey(it) }.sorted()
+                        existing.trackTitles.clear()
+                        existing.trackTitles.addAll(titles)
+                    }
+                    existing.recentTs = maxOf(existing.recentTs, recent)
+                } else {
+                    val d = Detected(dispName[ak] ?: ak, tracks.size, recent)
+                    d.trackTitles.addAll(tracks.values.map { it.first }.sorted())
+                    store.detected.add(d)
+                    newDetected++
+                }
+            }
+            store.detected.removeAll { d ->
+                val k = normKey(d.name)
+                bandsByKey.containsKey(k) || store.ignoredArtists.contains(k) ||
+                    (fullWindow && !qualifying.containsKey(k))
+            }
+            store.detected.sortByDescending { it.recentTs }
+            return Result(marked, listens.size, newDetected)
         }
-        // remove detectados que entraram no registro ou foram ignorados
-        store.detected.removeAll {
-            bandByKey.containsKey(normKey(it.name)) || store.ignoredArtists.contains(normKey(it.name))
-        }
-        store.detected.sortByDescending { it.recentTs }
-        return Result(marked, listens.size, newDetected)
     }
 
     // ---------- estatísticas do Perfil ----------
 
-    fun buildStats(listens: List<Listen>, total: Int): JSONObject {
+    /**
+     * Estatísticas com dono (fonte+usuário) para o Perfil não rotular
+     * número da fonte errada. Gênero: ponderado pelos artistas mais
+     * ouvidos (percentual real, não 100% fixo).
+     */
+    fun buildStats(
+        listens: List<Listen>,
+        total: Int,
+        source: String = "",
+        user: String = "",
+        genreLookup: (String) -> String? = { Import.genreOf(it) }
+    ): JSONObject {
         val artists = HashMap<String, Int>(); val artistDisp = HashMap<String, String>()
         val albums = HashMap<String, Int>(); val albumDisp = HashMap<String, String>()
         val tracks = HashMap<String, Int>(); val trackDisp = HashMap<String, String>()
@@ -189,6 +291,7 @@ object Sync {
         for (l in listens) {
             durationMs += l.durationMs
             val ak = normKey(l.artist)
+            if (ak.isEmpty()) continue
             artists[ak] = (artists[ak] ?: 0) + 1
             if (!artistDisp.containsKey(ak)) artistDisp[ak] = l.artist
             if (l.album.isNotEmpty()) {
@@ -196,24 +299,36 @@ object Sync {
                 albums[k] = (albums[k] ?: 0) + 1
                 if (!albumDisp.containsKey(k)) albumDisp[k] = cleanAlbumTitle(l.album)
             }
-            val tk = "$ak|${normKey(l.track)}"
+            val tk = "$ak|${trackKey(l.track)}"
             tracks[tk] = (tracks[tk] ?: 0) + 1
             if (!trackDisp.containsKey(tk)) trackDisp[tk] = l.track
         }
         val st = JSONObject()
-        st.put("totalListens", if (total > 0) total else listens.size)
+        st.put("source", source)
+        st.put("user", user)
+        st.put("totalListens", if (total > 0) maxOf(total, listens.size) else listens.size)
         st.put("durationMs", durationMs)
         st.put("at", System.currentTimeMillis())
         fun top(map: Map<String, Int>): Pair<String, Int>? =
             map.entries.maxByOrNull { it.value }?.let { it.key to it.value }
         top(artists)?.let { (k, c) ->
             st.put("topArtist", artistDisp[k]); st.put("topArtistCount", c)
-            // gênero do artista mais ouvido (iTunes, homônimo exato)
-            try {
-                val genre = Import.genreOf(artistDisp[k] ?: k)
-                if (!genre.isNullOrEmpty()) { st.put("genre", genre); st.put("genrePct", 100) }
-            } catch (e: Exception) { /* gênero é opcional */ }
         }
+        // gênero ponderado entre os 8 artistas mais ouvidos
+        try {
+            val genreCounts = HashMap<String, Int>()
+            var genreBase = 0
+            for ((k, c) in artists.entries.sortedByDescending { it.value }.take(8)) {
+                val genre = genreLookup(artistDisp[k] ?: k)?.takeIf { it.isNotEmpty() }
+                    ?: continue
+                genreCounts[genre] = (genreCounts[genre] ?: 0) + c
+                genreBase += c
+            }
+            top(genreCounts)?.let { (genre, c) ->
+                st.put("genre", genre)
+                st.put("genrePct", if (genreBase > 0) c * 100 / genreBase else 0)
+            }
+        } catch (e: Exception) { /* gênero é opcional */ }
         top(albums)?.let { (k, c) ->
             st.put("topAlbumTitle", albumDisp[k])
             st.put("topAlbumArtist", artistDisp[k.substringBefore("|")])

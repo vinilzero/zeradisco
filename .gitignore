@@ -3,3 +3,4 @@ build/
 keystore.properties
 *.apk
 *.idsig
+tests/lib/*.jar

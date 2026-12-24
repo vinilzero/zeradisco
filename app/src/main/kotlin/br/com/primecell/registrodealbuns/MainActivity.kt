@@ -14,7 +14,13 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
 import android.text.InputType
+import android.text.TextUtils
+import android.text.TextWatcher
+import android.util.Base64
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -37,7 +43,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * ZeraDisco 2.0.0 — reescrito do zero em Kotlin.
+ * ZeraDisco 2.1.0 — reescrito do zero em Kotlin.
  * Registro nasce vazio: o usuário adiciona/seleciona os artistas manualmente.
  * Menu inferior fixo: Início | Bandas | Conquistas | Perfil.
  * Topo: só logo/nome + engrenagem. Descobertas é seção do Início.
@@ -56,6 +62,23 @@ class MainActivity : Activity() {
     private val savedScroll = HashMap<String, Int>()
     private var syncing = false
     private var statsLoading = false
+    private var statsFetchKey = ""
+    private var celebrating = false
+    private val celebrationQueue = ArrayDeque<Pair<Band, Album?>>()
+    @Volatile private var importCancelled = false
+    private val settingsDrafts = HashMap<String, String>()
+    private var settingsDraftDirty = false
+
+    private fun watchDraft(input: EditText, key: String) {
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
+            override fun onTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
+            override fun afterTextChanged(e: Editable?) {
+                settingsDrafts[key] = e?.toString() ?: ""
+                settingsDraftDirty = true
+            }
+        })
+    }
 
     private val autoHandler = Handler(Looper.getMainLooper())
     private val autoRunnable = object : Runnable {
@@ -66,7 +89,7 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        const val VERSION = "2.0.0"
+        const val VERSION = "2.1.0"
         const val REQ_EXPORT = 41
         const val REQ_IMPORT = 42
     }
@@ -75,11 +98,29 @@ class MainActivity : Activity() {
         super.onCreate(b)
         store = Store(this)
         store.load()
+        store.loadWarning?.let { toast(it); store.loadWarning = null }
         if (!store.started) { showWelcome(); return }
-        showMain(0)
+        val tab = b?.getInt("mainTab", 0) ?: 0
+        b?.getStringArrayList("expandedShelf")?.let { expandedShelf.addAll(it) }
+        showMain(tab)
+        startBackground()
+    }
+
+    /** Auto-sync + completude + ciclo de 5 min (também após importar backup). */
+    private var backgroundStarted = false
+    private fun startBackground() {
         autoCompleteAsync(force = false)
         if (store.autoSync && store.syncConfigured()) syncNow(silent = true)
-        autoHandler.postDelayed(autoRunnable, 5L * 60 * 1000)
+        if (!backgroundStarted) {
+            backgroundStarted = true
+            autoHandler.postDelayed(autoRunnable, 5L * 60 * 1000)
+        }
+    }
+
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        out.putInt("mainTab", mainTab)
+        out.putStringArrayList("expandedShelf", ArrayList(expandedShelf))
     }
 
     override fun onDestroy() {
@@ -89,7 +130,11 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (navStack.isEmpty()) super.onBackPressed() else goBack()
+        when {
+            celebrating -> closeCelebration()
+            navStack.isEmpty() -> super.onBackPressed()
+            else -> goBack()
+        }
     }
 
     // ---------- navegação ----------
@@ -134,7 +179,16 @@ class MainActivity : Activity() {
         TextView(this).apply {
             text = s; textSize = size.toFloat(); setTextColor(color)
             if (bold) typeface = Typeface.DEFAULT_BOLD
+            ellipsize = TextUtils.TruncateAt.END
         }
+
+    private fun ripple(): android.graphics.drawable.Drawable? {
+        val tv = android.util.TypedValue()
+        return if (theme.resolveAttribute(
+                android.R.attr.selectableItemBackground, tv, true
+            )
+        ) getDrawable(tv.resourceId) else null
+    }
 
     private fun roundedBg(color: Int, radiusDp: Int, stroke: Int? = null): GradientDrawable =
         GradientDrawable().apply {
@@ -172,25 +226,28 @@ class MainActivity : Activity() {
         }
 
     private fun coverView(fileName: String?, label: String, sizeDp: Int, round: Boolean = false): View {
-        val bmp = Net.coverBitmap(this, fileName)
         val frame = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)).apply {
                 rightMargin = dp(12)
             }
             background = roundedBg(Palette.CARD2, if (round) sizeDp / 2 else 12, Palette.BORDER)
             clipToOutline = true
+            contentDescription = label
         }
-        if (bmp != null) {
-            frame.addView(ImageView(this).apply {
-                setImageBitmap(bmp); scaleType = ImageView.ScaleType.CENTER_CROP
+        frame.addView(IconView(this, "disc", Palette.MUTED).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(sizeDp / 2), dp(sizeDp / 2), Gravity.CENTER)
+        })
+        if (!fileName.isNullOrEmpty()) {
+            // capa decodifica fora da thread da tela, reduzida e com cache
+            val img = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
                 layoutParams = FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
                 )
-            })
-        } else {
-            frame.addView(IconView(this, "disc", Palette.MUTED).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(sizeDp / 2), dp(sizeDp / 2), Gravity.CENTER)
-            })
+                contentDescription = label
+            }
+            frame.addView(img)
+            Net.loadCoverInto(this, fileName, img, maxPx = dp(sizeDp) * 2)
         }
         return frame
     }
@@ -243,8 +300,10 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         addView(IconView(this@MainActivity, "gear", Palette.MUTED).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
-            setPadding(dp(9), dp(9), dp(9), dp(9))
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+            setPadding(dp(11), dp(11), dp(11), dp(11))
+            contentDescription = "Configurações"
+            foreground = ripple()
             setOnClickListener { showSettings() }
         })
     }
@@ -271,6 +330,8 @@ class MainActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 setPadding(0, dp(6), 0, dp(6))
                 if (selected) background = roundedBg(Color.parseColor("#2A1A05"), 20)
+                contentDescription = label
+                foreground = ripple()
                 setOnClickListener {
                     navStack.clear()
                     showMain(idx)
@@ -331,16 +392,16 @@ class MainActivity : Activity() {
         ).apply { gravity = Gravity.CENTER; setPadding(dp(8), 0, dp(8), dp(10)) })
         root.addView(button("Começar do zero", Palette.GOLD, Color.parseColor("#3D2800")).apply {
             setOnClickListener {
-                store.started = true; store.save()
+                store.started = true; saveOrWarn()
                 showMain(1)
-                autoHandler.postDelayed(autoRunnable, 5L * 60 * 1000)
+                startBackground()
             }
         })
         root.addView(button("Importar backup", Palette.CARD2, Palette.TEXT).apply {
             setOnClickListener { importBackupPicker() }
         })
         setContentView(ScrollView(this).apply {
-            setBackgroundColor(Palette.BG); addView(root)
+            setBackgroundColor(Palette.BG); isFillViewport = true; addView(root)
         })
     }
 
@@ -356,7 +417,24 @@ class MainActivity : Activity() {
             else -> buildHomePage()
         }
         setPage(scrollPage("main$tab", page))
+        // Perfil busca estatísticas ao ENTRAR na aba (não ao reconstruir a
+        // página — reconstruir disparava busca de novo em loop)
+        if (tab == 3) fetchStatsAsync(force = false)
     }
+
+    private fun saveOrWarn(): Boolean {
+        val ok = store.save()
+        if (!ok) toast("Não consegui salvar o registro: ${store.lastSaveError ?: "erro"}")
+        return ok
+    }
+
+    private fun nextTrophy(): Pair<Band, Album>? =
+        store.bands.flatMap { b -> b.albums.map { b to it } }
+            .filter { !it.second.complete && it.second.tracks.isNotEmpty() }
+            .maxWithOrNull(
+                compareBy<Pair<Band, Album>> { it.second.pct }
+                    .thenBy { -(it.second.tracks.size - it.second.heardCount) }
+            )
 
     private fun totals(): Triple<Int, Int, Int> {
         val total = store.bands.sumOf { it.totalTracks }
@@ -470,11 +548,9 @@ class MainActivity : Activity() {
                 14, Palette.MUTED
             ).apply { setPadding(0, dp(6), 0, 0) })
         }
-        // próximo troféu
-        val nextTrophy = store.bands.flatMap { b -> b.albums.map { b to it } }
-            .filter { !it.second.complete && it.second.tracks.isNotEmpty() }
-            .maxByOrNull { it.second.pct }
-        if (nextTrophy != null && nextTrophy.second.pct > 0) {
+        // próximo troféu (mesma regra no Início e em Conquistas)
+        val nextTrophy = nextTrophy()
+        if (nextTrophy != null) {
             trophyCard.addView(text(
                 "Próximo troféu: ${nextTrophy.second.title} (${nextTrophy.first.name}) — " +
                     "faltam ${nextTrophy.second.tracks.size - nextTrophy.second.heardCount} faixa(s)",
@@ -506,17 +582,17 @@ class MainActivity : Activity() {
                 ).apply { setPadding(0, dp(4), 0, dp(4)) })
                 val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 row.addView(button("Adicionar", Palette.GOLD, Color.parseColor("#3D2800")).apply {
-                    layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply {
                         rightMargin = dp(8)
                     }
                     setOnClickListener { addDetected(d) }
                 })
                 row.addView(button("Ignorar", Palette.CARD2, Palette.TEXT).apply {
-                    layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f)
+                    layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
                     setOnClickListener {
                         store.ignoredArtists.add(normKey(d.name))
                         store.detected.remove(d)
-                        store.save(); refreshCurrent()
+                        saveOrWarn(); refreshCurrent()
                         toast("${d.name} ignorado. Não volta a aparecer.")
                     }
                 })
@@ -536,9 +612,9 @@ class MainActivity : Activity() {
         row.addView(text("Bandas", 22, Palette.TEXT, true).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        row.addView(button("+ Adicionar banda", Color.parseColor("#2F7BFF"), Color.WHITE).apply {
+        row.addView(button("+ Adicionar banda", Color.parseColor("#1D5FD6"), Color.WHITE).apply {
             textSize = 14f
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48))
             setPadding(dp(14), 0, dp(14), 0)
             setOnClickListener { chooseAddBand() }
         })
@@ -604,10 +680,14 @@ class MainActivity : Activity() {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         setPadding(0, 0, 0, dp(12))
         addView(text("‹ Voltar", 16, Palette.GOLD, true).apply {
-            setPadding(0, dp(8), dp(14), dp(8))
+            setPadding(0, dp(12), dp(14), dp(12))
+            contentDescription = "Voltar"
             setOnClickListener { goBack() }
         })
-        addView(text(title, 20, Palette.TEXT, true).apply { maxLines = 2 })
+        addView(text(title, 20, Palette.TEXT, true).apply {
+            maxLines = 1
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
     }
 
     private fun showAlbums(bandIdx: Int) {
@@ -689,7 +769,7 @@ class MainActivity : Activity() {
                     "Remover “${album.title}” do registro? Ele não volta sozinho.") {
                     store.removedItems.add("${normKey(band.name)}|${normKey(album.title)}")
                     band.albums.remove(album)
-                    store.save(); refreshCurrent()
+                    saveOrWarn(); refreshCurrent()
                 }
                 true
             }
@@ -701,13 +781,16 @@ class MainActivity : Activity() {
                 confirm("Remover banda?",
                     "Remover ${band.name} e toda a discografia do registro?") {
                     store.bands.remove(band)
-                    store.save()
+                    // não volta sozinha como Descoberta no próximo sync
+                    store.ignoredArtists.add(normKey(band.name))
+                    store.detected.removeAll { normKey(it.name) == normKey(band.name) }
+                    saveOrWarn()
                     navStack.clear(); showMain(1)
                     toast("${band.name} removida do registro.")
                 }
             }
         })
-        setPage(scrollPage("albums$bandIdx", root))
+        setPage(scrollPage("albums-${slug(band.name)}", root))
     }
 
     private fun showTracks(bandIdx: Int, albumIdx: Int) {
@@ -768,8 +851,10 @@ class MainActivity : Activity() {
                 }
             })
             val play = FrameLayout(this).apply {
-                background = roundedBg(Palette.GOLD, 22)
-                layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+                background = roundedBg(Palette.GOLD, 24)
+                layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+                contentDescription = "Ouvir ${track.title} no serviço de streaming"
+                foreground = ripple()
                 setOnClickListener { playTrack(band.name, track.title) }
             }
             play.addView(IconView(this, "play", Color.parseColor("#3D2800")).apply {
@@ -787,26 +872,30 @@ class MainActivity : Activity() {
             })
             root.addView(c)
         }
-        setPage(scrollPage("tracks$bandIdx-$albumIdx", root))
+        setPage(scrollPage("tracks-${slug(band.name)}-${slug(album.title)}", root))
     }
 
     private fun toggleTrack(band: Band, album: Album, track: Track) {
-        val wasAlbum = album.complete
-        val wasBand = band.complete
-        track.heard = !track.heard
-        track.manualOff = !track.heard
         val wins = mutableListOf<Album?>()
-        if (album.complete && !wasAlbum) {
-            if (album.trophyAt == null) album.trophyAt = todayIso()
-            wins.add(album)
+        synchronized(store.lock) {
+            val wasAlbum = album.complete
+            val wasBand = band.complete
+            track.heard = !track.heard
+            track.manualOff = !track.heard
+            if (album.complete && !wasAlbum) {
+                if (album.trophyAt == null) album.trophyAt = todayIso()
+                wins.add(album)
+            }
+            if (band.complete && !wasBand) {
+                if (band.trophyAt == null) band.trophyAt = todayIso()
+                wins.add(null)
+            }
         }
-        if (band.complete && !wasBand) {
-            if (band.trophyAt == null) band.trophyAt = todayIso()
-            wins.add(null)
-        }
-        store.save()
+        saveOrWarn()
         refreshCurrent()
-        for (w in wins) celebrate(band, w)
+        // álbum + discografia juntos: celebra os DOIS, em sequência
+        for (w in wins) celebrationQueue.add(band to w)
+        if (celebrationQueue.isNotEmpty() && !celebrating) showNextCelebration()
     }
 
     private fun playTrack(bandName: String, trackTitle: String) {
@@ -870,10 +959,8 @@ class MainActivity : Activity() {
             frame.addView(col)
             root.addView(frame)
         }
-        // próximo troféu
-        val nextTrophy = store.bands.flatMap { b -> b.albums.map { b to it } }
-            .filter { !it.second.complete && it.second.tracks.isNotEmpty() }
-            .maxByOrNull { it.second.pct }
+        // próximo troféu (mesma regra no Início e em Conquistas)
+        val nextTrophy = nextTrophy()
         if (nextTrophy != null) {
             root.addView(sectionTitle("trophy", "Próximo troféu"))
             val c = card()
@@ -1035,8 +1122,11 @@ class MainActivity : Activity() {
                     r.addView(text("${album.pct}%", 13,
                         if (album.pct == 100) Palette.GOLD else Palette.BLUE, true))
                     r.setOnClickListener {
+                        showTracks(store.bands.indexOf(band), band.albums.indexOf(album))
+                    }
+                    r.setOnLongClickListener {
                         if (album.earned) celebrate(band, album)
-                        else showTracks(store.bands.indexOf(band), band.albums.indexOf(album))
+                        true
                     }
                     detail.addView(r)
                 }
@@ -1069,7 +1159,13 @@ class MainActivity : Activity() {
         val root = rootLayout()
         val (heard, total, pct) = totals()
         val stats = try {
-            if (store.statsJson.isNotEmpty()) JSONObject(store.statsJson) else null
+            if (store.statsJson.isNotEmpty()) {
+                val parsed = JSONObject(store.statsJson)
+                // estatísticas de outra fonte/usuário não são rotuladas como atuais
+                if (parsed.optString("source") == store.syncSource &&
+                    parsed.optString("user") == store.currentUser()
+                ) parsed else null
+            } else null
         } catch (e: Exception) { null }
         // avatar + nome
         val head = LinearLayout(this).apply {
@@ -1235,29 +1331,49 @@ class MainActivity : Activity() {
             })
             root.addView(c)
         }
-        if (store.syncConfigured() && !statsLoading) fetchStatsAsync(force = false)
         return root
     }
 
+    /**
+     * Busca estatísticas UMA vez por entrada no Perfil (ou quando a fonte/
+     * usuário muda ou o cache vence). Erro não re-dispara: nada aqui
+     * reconstrói a página de um jeito que chame a busca de novo.
+     */
     private fun fetchStatsAsync(force: Boolean) {
         if (!store.syncConfigured() || statsLoading) return
-        if (!force && store.statsJson.isNotEmpty()) {
+        val key = "${store.syncSource}|${store.currentUser()}"
+        if (!force) {
+            if (key == statsFetchKey) return
             try {
-                val at = JSONObject(store.statsJson).optLong("at", 0)
-                if (System.currentTimeMillis() - at < 30L * 60 * 1000) return
+                val cached = JSONObject(store.statsJson)
+                val at = cached.optLong("at", 0)
+                if (cached.optString("source") == store.syncSource &&
+                    cached.optString("user") == store.currentUser() &&
+                    System.currentTimeMillis() - at < 30L * 60 * 1000
+                ) { statsFetchKey = key; return }
             } catch (e: Exception) { /* recarrega */ }
         }
+        statsFetchKey = key
         statsLoading = true
         Thread {
+            var changed = false
             try {
                 val (listens, total) = Sync.fetch(store, full = true)
-                store.statsJson = Sync.buildStats(listens, total).toString()
-                store.save()
+                val fresh = Sync.buildStats(
+                    listens, total, store.syncSource, store.currentUser()
+                ).toString()
+                if (fresh != store.statsJson) {
+                    store.statsJson = fresh
+                    store.save()
+                    changed = true
+                }
             } catch (e: Exception) {
                 android.util.Log.w("ZeraDisco", "fetchStats falhou", e)
             }
             statsLoading = false
-            runOnUiThread { if (screen == 0 && mainTab == 3) refreshCurrent() }
+            if (changed) runOnUiThread {
+                if (screen == 0 && mainTab == 3 && !celebrating) refreshCurrent()
+            }
         }.start()
     }
 
@@ -1274,6 +1390,8 @@ class MainActivity : Activity() {
             inputType = if (password)
                 InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             else InputType.TYPE_CLASS_TEXT
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_DONE
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(8) }
@@ -1292,7 +1410,7 @@ class MainActivity : Activity() {
                 if (selected) Palette.GOLD else Palette.CARD2,
                 if (selected) Color.parseColor("#3D2800") else Palette.TEXT).apply {
                 textSize = 13f
-                layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply {
+                layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply {
                     rightMargin = dp(6); leftMargin = dp(6); topMargin = 0
                 }
                 setOnClickListener { onPick(value) }
@@ -1318,10 +1436,13 @@ class MainActivity : Activity() {
             listOf("listenbrainz" to "ListenBrainz", "librefm" to "Libre.fm"),
             store.syncSource
         ) { picked ->
-            store.syncSource = picked; store.save(); refreshCurrent()
+            store.syncSource = picked; saveOrWarn(); refreshCurrent()
         })
         if (store.syncSource == "librefm") {
-            val userInput = inputField("Usuário do Libre.fm", store.libreUser)
+            val userInput = inputField(
+                "Usuário do Libre.fm", settingsDrafts["librefm"] ?: store.libreUser
+            )
+            watchDraft(userInput, "librefm")
             sync.addView(userInput)
             sync.addView(text(
                 "Conta grátis em libre.fm (código aberto, sem chave paga). " +
@@ -1333,13 +1454,18 @@ class MainActivity : Activity() {
                 Color.parseColor("#3D2800")).apply {
                 setOnClickListener {
                     store.libreUser = userInput.text.toString().trim()
-                    store.save()
+                    settingsDrafts.remove("librefm"); settingsDraftDirty = false
+                    statsFetchKey = ""
+                    saveOrWarn()
                     if (store.syncConfigured()) syncNow(silent = false)
                     else toast("Preencha o usuário do Libre.fm.")
                 }
             })
         } else {
-            val userInput = inputField("Usuário do ListenBrainz", store.lbUser)
+            val userInput = inputField(
+                "Usuário do ListenBrainz", settingsDrafts["listenbrainz"] ?: store.lbUser
+            )
+            watchDraft(userInput, "listenbrainz")
             sync.addView(userInput)
             sync.addView(text(
                 "Token em listenbrainz.org/settings — cole o token só no " +
@@ -1350,7 +1476,9 @@ class MainActivity : Activity() {
                 Color.parseColor("#3D2800")).apply {
                 setOnClickListener {
                     store.lbUser = userInput.text.toString().trim()
-                    store.save()
+                    settingsDrafts.remove("listenbrainz"); settingsDraftDirty = false
+                    statsFetchKey = ""
+                    saveOrWarn()
                     if (store.syncConfigured()) syncNow(silent = false)
                     else toast("Preencha o usuário do ListenBrainz.")
                 }
@@ -1359,12 +1487,17 @@ class MainActivity : Activity() {
         if (store.lastSync.isNotEmpty())
             sync.addView(text("Última sincronização: ${store.lastSync}", 12, Palette.MUTED)
                 .apply { setPadding(0, dp(8), 0, 0) })
+        if (store.lastSyncError.isNotEmpty())
+            sync.addView(text(
+                "Última tentativa falhou: ${store.lastSyncError}",
+                12, Color.parseColor("#FF8FA3")
+            ).apply { setPadding(0, dp(6), 0, 0) })
         val autoCb = CheckBox(this).apply {
             text = "Sincronizar automaticamente (ao abrir e a cada 5 min)"
             setTextColor(Palette.TEXT)
             isChecked = store.autoSync
             setOnCheckedChangeListener { _, checked ->
-                store.autoSync = checked; store.save()
+                store.autoSync = checked; saveOrWarn()
             }
         }
         sync.addView(autoCb)
@@ -1374,7 +1507,7 @@ class MainActivity : Activity() {
                 Palette.CARD2, Palette.TEXT
             ).apply {
                 setOnClickListener {
-                    store.ignoredArtists.clear(); store.save(); refreshCurrent()
+                    store.ignoredArtists.clear(); saveOrWarn(); refreshCurrent()
                     toast("Artistas ignorados limpos.")
                 }
             })
@@ -1396,7 +1529,7 @@ class MainActivity : Activity() {
             ),
             store.streamingService
         ) { picked ->
-            store.streamingService = picked; store.save(); refreshCurrent()
+            store.streamingService = picked; saveOrWarn(); refreshCurrent()
         })
         root.addView(play)
 
@@ -1439,12 +1572,13 @@ class MainActivity : Activity() {
             Color.parseColor("#FF8FA3")).apply {
             setOnClickListener {
                 confirm("Apagar dados?",
-                    "Tem certeza? Todo o registro será apagado deste celular.") {
-                    store.bands.clear(); store.detected.clear()
-                    store.ignoredArtists.clear(); store.removedItems.clear()
-                    store.statsJson = ""; store.lastSync = ""
-                    store.save()
-                    navStack.clear(); showMain(0)
+                    "Tem certeza? Todo o registro, usuários de sincronização, " +
+                        "estatísticas e capas serão apagados deste celular.") {
+                    store.wipeAll()
+                    settingsDrafts.clear(); settingsDraftDirty = false
+                    statsFetchKey = ""
+                    expandedShelf.clear(); savedScroll.clear()
+                    navStack.clear(); showWelcome()
                     toast("Dados apagados. Registro vazio.")
                 }
             }
@@ -1469,6 +1603,9 @@ class MainActivity : Activity() {
             .setNegativeButton("Cancelar", null)
             .create()
         dialog.setOnShowListener {
+            input.requestFocus()
+            (getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager)
+                ?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val q = input.text.toString().trim()
                 if (q.isEmpty()) { toast("Digite o nome do artista."); return@setOnClickListener }
@@ -1493,8 +1630,11 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER; setPadding(0, dp(12), 0, 0)
             })
         }
+        importCancelled = false
         val dialog = AlertDialog.Builder(this)
-            .setTitle(title).setView(container).setCancelable(false).create()
+            .setTitle(title).setView(container).setCancelable(false)
+            .setNegativeButton("Cancelar") { _, _ -> importCancelled = true }
+            .create()
         dialog.show()
         return dialog to msg
     }
@@ -1510,7 +1650,9 @@ class MainActivity : Activity() {
             runOnUiThread {
                 dialog.dismiss()
                 when {
-                    error != null -> toast("Falha na busca: $error")
+                    error != null -> toast(
+                        "Não consegui buscar (sem conexão?): $error"
+                    )
                     hits.isEmpty() -> toast("Nenhum artista encontrado para “$query”.")
                     else -> {
                         val labels = hits.map {
@@ -1537,19 +1679,23 @@ class MainActivity : Activity() {
             var band: Band? = null
             var error: String? = null
             try {
-                band = Import.importBand(this, hit) { step ->
+                band = Import.importBand(this, hit, { step ->
                     runOnUiThread { msg.text = step }
-                }
-            } catch (e: Exception) { error = e.message }
+                }) { importCancelled }
+            } catch (e: Import.Cancelled) { error = "importação cancelada" }
+            catch (e: Exception) { error = e.message }
             runOnUiThread {
                 dialog.dismiss()
                 if (band == null) {
                     toast("Não consegui importar ${hit.name}. ${error ?: ""}")
                     return@runOnUiThread
                 }
-                store.bands.add(band)
-                store.detected.removeAll { normKey(it.name) == normKey(band.name) }
-                store.save()
+                synchronized(store.lock) {
+                    store.bands.add(band)
+                    store.detected.removeAll { normKey(it.name) == normKey(band.name) }
+                    store.ignoredArtists.remove(normKey(band.name))
+                }
+                saveOrWarn()
                 toast("${band.name} adicionada: ${band.albums.size} álbuns, " +
                     "${band.totalTracks} faixas.")
                 navStack.clear()
@@ -1601,15 +1747,20 @@ class MainActivity : Activity() {
             var error: String? = null
             try {
                 val (listens, total) = Sync.fetch(store, full)
-                result = Sync.applyListens(store, listens)
-                store.statsJson = Sync.buildStats(listens, total).toString()
+                result = Sync.applyListens(store, listens, fullWindow = full)
+                store.statsJson = Sync.buildStats(
+                    listens, total, store.syncSource, store.currentUser()
+                ).toString()
                 store.lastSync = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("pt", "BR"))
                     .format(Date())
+                store.lastSyncError = ""
                 store.lastSyncTs = System.currentTimeMillis()
                 if (full) store.lastFullSyncTs = System.currentTimeMillis()
                 store.save()
             } catch (e: Exception) {
-                error = e.message
+                error = e.message ?: "erro de rede"
+                store.lastSyncError = error
+                store.save()
             }
             syncing = false
             runOnUiThread {
@@ -1624,27 +1775,41 @@ class MainActivity : Activity() {
                         )
                     }
                 }
-                refreshCurrent()
+                // não reconstrói Configurações apagando o que está sendo digitado
+                if (!celebrating && !(screen == 4 && settingsDraftDirty)) refreshCurrent()
                 autoCompleteAsync(force = false)
             }
         }.start()
     }
 
+    private var autoCompleteRunning = false
+
     private fun autoCompleteAsync(force: Boolean) {
-        if (store.bands.isEmpty()) return
+        if (store.bands.isEmpty() || autoCompleteRunning) return
         if (!force && System.currentTimeMillis() - store.lastAutoCompleteTs < 6L * 60 * 60 * 1000)
             return
+        autoCompleteRunning = true
         Thread {
-            val changed = try { Import.autoComplete(this, store, force) }
-            catch (e: Exception) { 0 }
-            store.lastAutoCompleteTs = System.currentTimeMillis()
-            if (changed > 0) store.save()
+            val result = try { Import.autoComplete(this, store, force) }
+            catch (e: Exception) { Import.AutoResult(0, 1, 0) }
+            // só marca "tentou" quando conseguiu: falha não bloqueia por 6h
+            if (result.attempted == 0 || result.succeeded > 0) {
+                store.lastAutoCompleteTs = System.currentTimeMillis()
+            }
+            if (result.changed > 0) store.save()
+            autoCompleteRunning = false
             runOnUiThread {
                 if (force) toast(
-                    if (changed > 0) "Capas/discografia atualizadas."
-                    else "Nada para atualizar agora."
+                    when {
+                        result.changed > 0 -> "Capas/discografia atualizadas."
+                        result.attempted > 0 && result.succeeded == 0 ->
+                            "Não consegui atualizar agora (conexão?). Tente de novo."
+                        else -> "Nada para atualizar agora."
+                    }
                 )
-                if (changed > 0) refreshCurrent()
+                if (result.changed > 0 && !celebrating &&
+                    !(screen == 4 && settingsDraftDirty)
+                ) refreshCurrent()
             }
         }.start()
     }
@@ -1652,6 +1817,20 @@ class MainActivity : Activity() {
     // ---------- celebração e compartilhamento ----------
 
     private fun celebrate(band: Band, album: Album?) {
+        celebrationQueue.add(band to album)
+        if (!celebrating) showNextCelebration()
+    }
+
+    private fun closeCelebration() {
+        celebrating = false
+        if (celebrationQueue.isNotEmpty()) showNextCelebration() else refreshCurrent()
+    }
+
+    private fun showNextCelebration() {
+        val (band, album) = celebrationQueue.removeFirstOrNull() ?: run {
+            celebrating = false; refreshCurrent(); return
+        }
+        celebrating = true
         val overlay = FrameLayout(this).apply { setBackgroundColor(Color.argb(200, 4, 1, 12)) }
         val frame = ConcertFrame(this, radiusDp = 22, veil = 0.35f).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -1664,7 +1843,7 @@ class MainActivity : Activity() {
             setPadding(dp(20), dp(18), dp(20), dp(18))
         }
         if (album == null) {
-            col.addView(MedalView(this, Net.coverBitmap(this, band.image)).apply {
+            col.addView(MedalView(this, Net.coverBitmap(this, band.image, 640)).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(210), dp(210))
             })
             col.addView(text(band.name, 22, Palette.TEXT, true))
@@ -1703,11 +1882,21 @@ class MainActivity : Activity() {
         })
         col.addView(button("Ver detalhes do troféu", Palette.CARD2, Palette.TEXT).apply {
             setOnClickListener {
+                celebrating = false
+                celebrationQueue.clear()
                 navStack.clear(); showMain(2)
             }
         })
         frame.addView(col)
-        overlay.addView(frame)
+        // rolável: em paisagem os botões continuam alcançáveis
+        overlay.addView(ScrollView(this).apply {
+            isFillViewport = true
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                setPadding(0, dp(12), 0, dp(12))
+                addView(frame)
+            })
+        })
         val close = IconView(this, "close", Palette.TEXT).apply {
             layoutParams = FrameLayout.LayoutParams(dp(48), dp(48),
                 Gravity.TOP or Gravity.END).apply {
@@ -1731,7 +1920,8 @@ class MainActivity : Activity() {
         ))
         root.addView(bottomMenu())
         setContentView(root)
-        close.setOnClickListener { refreshCurrent() }
+        close.contentDescription = "Fechar celebração"
+        close.setOnClickListener { closeCelebration() }
         overlay.setOnClickListener { /* toque fora do card não fecha sem querer */ }
         val animator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 2600
@@ -1740,73 +1930,82 @@ class MainActivity : Activity() {
         animator.start()
     }
 
-    /** Gera a imagem da conquista (só a imagem, sem link) e compartilha. */
+    /** Gera a imagem da conquista (só a imagem, sem link) fora da thread da tela. */
     private fun shareAchievement(band: Band, album: Album?) {
-        try {
-            val w = 1080; val h = 1350
-            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val c = Canvas(bmp)
-            val p = Paint(Paint.ANTI_ALIAS_FLAG)
-            // fundo de show
-            p.shader = android.graphics.LinearGradient(
-                0f, 0f, 0f, h.toFloat(),
-                Color.parseColor("#2A1052"), Color.parseColor("#0D0524"),
-                android.graphics.Shader.TileMode.CLAMP
-            )
-            c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
-            p.shader = null
-            ConcertArt.get(this)?.let { art ->
-                val scale = maxOf(w.toFloat() / art.width, h.toFloat() / art.height)
-                val aw = art.width * scale; val ah = art.height * scale
-                c.drawBitmap(art, null,
-                    RectF((w - aw) / 2, (h - ah) / 2, (w + aw) / 2, (h + ah) / 2), p)
-            }
-            p.color = Color.parseColor("#1B0B3D"); p.alpha = 120
-            c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
-            p.alpha = 255
-            // moldura dourada
-            p.style = Paint.Style.STROKE; p.strokeWidth = 6f; p.color = Palette.GOLD
-            c.drawRoundRect(RectF(36f, 36f, w - 36f, h - 36f), 40f, 40f, p)
-            p.style = Paint.Style.FILL
-            val cx = w / 2f
-            if (album == null) {
-                drawMedal(c, cx, 430f, 300f, Net.coverBitmap(this, band.image), p)
-            } else {
-                drawGoldDisc(c, cx, 430f, 300f, p)
-            }
-            p.textAlign = Paint.Align.CENTER
-            p.color = Palette.TEXT; p.isFakeBoldText = true; p.textSize = 72f
-            val title = if (album == null) band.name else album.title
-            c.drawText(title, cx, 880f, p)
-            p.textSize = 46f; p.color = Palette.MUTED; p.isFakeBoldText = false
-            c.drawText(
-                if (album == null) "Discografia completa!" else band.name, cx, 950f, p
-            )
-            p.color = Palette.GOLD; p.isFakeBoldText = true; p.textSize = 52f
-            c.drawText(if (album == null) "PLATINA" else "DISCO DE OURO", cx, 1030f, p)
-            val date = isoToBr(if (album == null) band.trophyAt else album.trophyAt)
-            if (date.isNotEmpty()) {
-                p.color = Palette.MUTED; p.isFakeBoldText = false; p.textSize = 40f
-                c.drawText(date, cx, 1095f, p)
-            }
-            p.color = Palette.TEXT; p.isFakeBoldText = true; p.textSize = 44f
-            c.drawText("ZeraDisco", cx, h - 90f, p)
+        Thread {
+            try {
+                val w = 1080; val h = 1350
+                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val c = Canvas(bmp)
+                val p = Paint(Paint.ANTI_ALIAS_FLAG)
+                p.shader = android.graphics.LinearGradient(
+                    0f, 0f, 0f, h.toFloat(),
+                    Color.parseColor("#2A1052"), Color.parseColor("#0D0524"),
+                    android.graphics.Shader.TileMode.CLAMP
+                )
+                c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+                p.shader = null
+                ConcertArt.get(this)?.let { art ->
+                    val scale = maxOf(w.toFloat() / art.width, h.toFloat() / art.height)
+                    val aw = art.width * scale; val ah = art.height * scale
+                    c.drawBitmap(art, null,
+                        RectF((w - aw) / 2, (h - ah) / 2, (w + aw) / 2, (h + ah) / 2), p)
+                }
+                p.color = Color.parseColor("#1B0B3D"); p.alpha = 120
+                c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+                p.alpha = 255
+                p.style = Paint.Style.STROKE; p.strokeWidth = 6f; p.color = Palette.GOLD
+                c.drawRoundRect(RectF(36f, 36f, w - 36f, h - 36f), 40f, 40f, p)
+                p.style = Paint.Style.FILL
+                val cx = w / 2f
+                if (album == null) {
+                    drawMedal(c, cx, 430f, 300f, Net.coverBitmap(this, band.image, 800), p)
+                } else {
+                    drawGoldDisc(c, cx, 430f, 300f, p)
+                }
+                fun fitText(text: String, maxWidth: Float, startSize: Float): String {
+                    p.textSize = startSize
+                    while (p.measureText(text) > maxWidth && p.textSize > 30f) p.textSize *= 0.92f
+                    var t = text
+                    while (p.measureText(t) > maxWidth && t.length > 4)
+                        t = t.dropLast(2).trimEnd() + "…"
+                    return t
+                }
+                p.textAlign = Paint.Align.CENTER
+                p.color = Palette.TEXT; p.isFakeBoldText = true
+                val title = if (album == null) band.name else album.title
+                c.drawText(fitText(title, w - 160f, 72f), cx, 880f, p)
+                p.color = Palette.MUTED; p.isFakeBoldText = false
+                val sub = if (album == null) "Discografia completa!" else band.name
+                c.drawText(fitText(sub, w - 160f, 46f), cx, 950f, p)
+                p.color = Palette.GOLD; p.isFakeBoldText = true; p.textSize = 52f
+                c.drawText(if (album == null) "PLATINA" else "DISCO DE OURO", cx, 1030f, p)
+                val date = isoToBr(if (album == null) band.trophyAt else album.trophyAt)
+                if (date.isNotEmpty()) {
+                    p.color = Palette.MUTED; p.isFakeBoldText = false; p.textSize = 40f
+                    c.drawText(date, cx, 1095f, p)
+                }
+                p.color = Palette.TEXT; p.isFakeBoldText = true; p.textSize = 44f
+                c.drawText("ZeraDisco", cx, h - 90f, p)
 
-            val dir = File(cacheDir, "share").apply { mkdirs() }
-            val file = File(dir, "conquista-${slug(band.name)}.png")
-            FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            val uri = Uri.parse(
-                "content://br.com.primecell.registrodealbuns.fileprovider/${file.name}"
-            )
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "image/png"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                val dir = File(cacheDir, "share").apply { mkdirs() }
+                val file = File(dir, "conquista-${slug(band.name)}.png")
+                FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                val uri = Uri.parse(
+                    "content://br.com.primecell.registrodealbuns.fileprovider/${file.name}"
+                )
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "image/png"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runOnUiThread {
+                    startActivity(Intent.createChooser(intent, "Compartilhar conquista"))
+                }
+            } catch (e: Exception) {
+                runOnUiThread { toast("Não consegui gerar a imagem da conquista.") }
             }
-            startActivity(Intent.createChooser(intent, "Compartilhar conquista"))
-        } catch (e: Exception) {
-            toast("Não consegui gerar a imagem da conquista.")
-        }
+        }.start()
     }
 
     // ---------- backup ----------
@@ -1830,42 +2029,112 @@ class MainActivity : Activity() {
         catch (e: Exception) { toast("Nenhum app para abrir o backup.") }
     }
 
+    /** Backup exportado leva as capas (base64) para restaurar em outro celular. */
+    private fun exportJsonWithCovers(): String {
+        val root = store.toJson()
+        val covers = JSONObject()
+        var totalBytes = 0L
+        val names = HashSet<String>()
+        for (b in store.bands) {
+            b.image?.let { names.add(it) }
+            for (a in b.albums) a.cover?.let { names.add(it) }
+        }
+        for (name in names) {
+            val f = Net.coverFile(this, name) ?: continue
+            if (!f.exists() || f.length() == 0L) continue
+            totalBytes += f.length()
+            if (totalBytes > 24L * 1024 * 1024) break
+            covers.put(name, Base64.encodeToString(f.readBytes(), Base64.NO_WRAP))
+        }
+        if (covers.length() > 0) root.put("covers", covers)
+        return root.toString(2)
+    }
+
+    private fun restoreCovers(root: JSONObject) {
+        val covers = root.optJSONObject("covers") ?: return
+        val dir = File(filesDir, "covers").apply { mkdirs() }
+        val keys = covers.keys()
+        while (keys.hasNext()) {
+            val name = keys.next()
+            if (!shareFileNameValid(name)) continue
+            try {
+                val bytes = Base64.decode(covers.optString(name), Base64.DEFAULT)
+                if (bytes.size > 6 * 1024 * 1024 || !Net.isImageBytes(bytes)) continue
+                FileOutputStream(File(dir, name)).use { it.write(bytes) }
+            } catch (e: Exception) { /* capa inválida é ignorada */ }
+        }
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         Thread {
-            var message: String
-            try {
-                when (requestCode) {
-                    REQ_EXPORT -> {
+            when (requestCode) {
+                REQ_EXPORT -> {
+                    val message = try {
                         contentResolver.openOutputStream(uri)?.use { out ->
-                            out.write(store.toJson().toString(2).toByteArray(Charsets.UTF_8))
+                            out.write(exportJsonWithCovers().toByteArray(Charsets.UTF_8))
                         } ?: throw Exception("não consegui abrir o arquivo")
-                        message = "Backup exportado."
+                        "Backup exportado."
+                    } catch (e: Exception) {
+                        "Falhou: ${e.message ?: "erro ao exportar"}"
                     }
-                    REQ_IMPORT -> {
-                        val text = contentResolver.openInputStream(uri)?.use {
-                            it.readBytes().toString(Charsets.UTF_8)
-                        } ?: throw Exception("não consegui ler o arquivo")
-                        val root = JSONObject(text)
-                        // valida tudo antes de substituir qualquer dado
-                        Store.parseBands(root.optJSONArray("bands"))
-                        store.apply(root)
-                        store.started = true
-                        store.save()
-                        message = "Backup importado: ${store.bands.size} banda(s)."
-                    }
-                    else -> message = ""
+                    // exportar não expulsa para o Início: fica onde estava
+                    runOnUiThread { toast(message) }
                 }
-            } catch (e: Exception) {
-                message = "Falhou: ${e.message ?: "arquivo inválido"}"
-            }
-            runOnUiThread {
-                if (message.isNotEmpty()) toast(message)
-                navStack.clear()
-                showMain(0)
+                REQ_IMPORT -> {
+                    try {
+                        val bytes = contentResolver.openInputStream(uri)?.use {
+                            it.readBytes()
+                        } ?: throw Exception("não consegui ler o arquivo")
+                        require(bytes.size <= Store.MAX_BACKUP_BYTES) {
+                            "arquivo grande demais para ser um backup"
+                        }
+                        val root = JSONObject(String(bytes, Charsets.UTF_8))
+                        // validação estrita ANTES de qualquer confirmação
+                        Store.validate(root)
+                        val incoming = Store.parseBands(root.getJSONArray("bands"))
+                        val incomingAlbums = incoming.sumOf { it.albums.size }
+                        runOnUiThread {
+                            confirm(
+                                "Importar backup?",
+                                "O backup tem ${incoming.size} banda(s) e " +
+                                    "$incomingAlbums álbum(ns). Ele substitui o registro " +
+                                    "atual (${store.bands.size} banda(s)). " +
+                                    "Uma cópia do registro atual fica guardada no aparelho."
+                            ) {
+                                Thread {
+                                    store.safetyCopy()
+                                    synchronized(store.lock) {
+                                        store.apply(root)
+                                        store.started = true
+                                    }
+                                    restoreCovers(root)
+                                    val saved = store.save()
+                                    runOnUiThread {
+                                        toast(
+                                            if (saved) "Backup importado: ${store.bands.size} banda(s)."
+                                            else "Backup importado, mas falhou ao salvar."
+                                        )
+                                        statsFetchKey = ""
+                                        settingsDrafts.clear(); settingsDraftDirty = false
+                                        // fica na tela atual; boas-vindas vai ao Início
+                                        if (screen < 0) {
+                                            navStack.clear(); showMain(0)
+                                        } else refreshCurrent()
+                                        startBackground()
+                                    }
+                                }.start()
+                            }
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            toast("Backup inválido: ${e.message ?: "arquivo inválido"}")
+                        }
+                    }
+                }
             }
         }.start()
     }

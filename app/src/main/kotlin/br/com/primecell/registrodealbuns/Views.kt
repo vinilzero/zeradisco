@@ -26,7 +26,7 @@ object Palette {
     val TEXT: Int = Color.WHITE
     val MUTED: Int = Color.parseColor("#C4B6E4")
     val GOLD: Int = Color.parseColor("#FFC21C")
-    val BLUE: Int = Color.parseColor("#4D8DFF")
+    val BLUE: Int = Color.parseColor("#8FB6FF")
 }
 
 /** Arte de fundo de show (plateia roxa) embutida em assets/art/concert_bg.b64. */
@@ -38,7 +38,14 @@ object ConcertArt {
             val b64 = ctx.assets.open("art/concert_bg.b64").bufferedReader().readText()
                 .replace(Regex("\\s"), "")
             val bytes = Base64.decode(b64, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size).also { bmp = it }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1080) sample *= 2
+            BitmapFactory.decodeByteArray(
+                bytes, 0, bytes.size,
+                BitmapFactory.Options().apply { inSampleSize = sample }
+            ).also { bmp = it }
         } catch (e: Exception) { null }
     }
 }
@@ -366,6 +373,7 @@ fun drawMedal(c: Canvas, cx: Float, cy: Float, r: Float, art: Bitmap?, p: Paint)
     c.drawPath(ribbon, p)
     p.color = Color.parseColor("#3D2800")
     p.textAlign = Paint.Align.CENTER; p.textSize = fh * 0.62f; p.isFakeBoldText = true
+    while (p.measureText("PLATINA") > fw * 0.82f && p.textSize > 8f) p.textSize *= 0.92f
     c.drawText("PLATINA", cx, fy + fh * 0.72f, p)
     p.isFakeBoldText = false
 }

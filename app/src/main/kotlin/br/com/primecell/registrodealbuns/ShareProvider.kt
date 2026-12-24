@@ -16,9 +16,13 @@ class ShareProvider : ContentProvider() {
 
     private fun fileFor(uri: Uri): File {
         val name = uri.lastPathSegment ?: throw FileNotFoundException("sem nome")
+        // só nome simples, e o pai canônico tem que ser EXATAMENTE a pasta
+        // share (startsWith aceitava pasta irmã tipo "share_evil")
+        if (!shareFileNameValid(name)) throw FileNotFoundException("nome inválido")
         val dir = File(context!!.cacheDir, "share")
         val f = File(dir, name)
-        if (!f.canonicalPath.startsWith(dir.canonicalPath)) throw FileNotFoundException("caminho inválido")
+        if (f.canonicalFile.parentFile != dir.canonicalFile)
+            throw FileNotFoundException("caminho inválido")
         return f
     }
 

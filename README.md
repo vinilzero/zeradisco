@@ -28,7 +28,8 @@ Cover Art Archive).
   artistas e na sincronização (botão manual de reserva nas configurações).
 - Compartilhar conquista envia **só a imagem**.
 - Confirmação Sim/Não para remover banda e apagar dados.
-- Backup exportável/importável em JSON (validado antes de substituir).
+- Backup exportável/importável em JSON (validação estrita, confirmação antes
+  de substituir, cópia de segurança e capas incluídas).
 
 ## Sincronização (ListenBrainz ou Libre.fm)
 
@@ -94,3 +95,8 @@ git) e ajuste. **Nunca versione a keystore nem as senhas.**
 
 MIT — veja [LICENSE](LICENSE). Contribuições são bem-vindas: veja
 [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Testes
+
+`./tests/run.sh` roda a suíte (65 verificações) sem rede: fixtures e
+stubs ficam no repositório em `tests/`.
