@@ -28,8 +28,10 @@ sem repetir álbum e sem perder o fio de onde parou.
   pelo sync). Roda ao abrir e a cada 5 minutos com o
   app aberto (desligável nas configurações, onde também fica o botão manual).
 - **Descobertas** — artista fora do registro com **5 ou mais músicas
-  distintas** ouvidas aparece como seção no **Início** para você decidir se
-  adiciona (música avulsa não vira sugestão; ignorar é lembrado).
+  distintas** ouvidas aparece na seção **Descobertas** do **Início** (sempre
+  visível, com aviso quando está vazia) para você decidir se adiciona
+  (música avulsa não vira sugestão; ignorar é lembrado; homônimo de outro
+  artista não é importado sem confirmação pela sobreposição de faixas).
 - **Menu inferior** — **Início** (anel da coleção, card "Continue de onde
   parou", Sala de Troféus resumida com medalha de Platina, próximo troféu e
   Descobertas), **Bandas**, **Conquistas** (Sala de Troféus completa) e
@@ -45,7 +47,9 @@ sem repetir álbum e sem perder o fio de onde parou.
   e na sincronização, o app completa capas, imagens e faixas faltantes e
   álbuns novos (só lançamento posterior ao mais novo da banda entra sozinho;
   homônimo de outro artista não entra; item removido à mão não volta).
-- **Backup** — exportar/importar o registro em JSON.
+- **Backup** — exportar/importar o registro em JSON (inclui itens removidos,
+  serviço de streaming e sincronização automática; arquivo inválido não
+  altera o registro).
 - **Confirmações** — remover uma banda e apagar os dados pedem confirmação
   Sim/Não antes; em Configurações → Sobre você vê a versão e o resumo do
   registro (bandas, álbuns, faixas e conquistas).
@@ -109,7 +113,7 @@ Requisitos: **JDK 17** e **Android SDK** com `build-tools 34` e
 
 ```bash
 export ANDROID_SDK_ROOT=/caminho/do/seu/android-sdk
-OUT_APK=build/ZeraDisco-v1.10.apk ./build.sh   # APK com a versão no nome
+OUT_APK=build/ZeraDisco-v1.11.apk ./build.sh   # APK com a versão no nome
 ```
 
 Assinatura: copie `keystore.properties.example` para `keystore.properties`
@@ -126,7 +130,7 @@ terceiros); o app as busca em uso e guarda em cache local.
 ## Instalar
 
 Envie o APK para o celular (o arquivo leva a versão no nome, por exemplo
-`ZeraDisco-v1.10.apk`; a compilação pública limpa usa o sufixo `-publico`),
+`ZeraDisco-v1.11.apk`; a compilação pública limpa usa o sufixo `-publico`),
 toque no arquivo e confirme (permita "instalar aplicativos desconhecidos"
 se o Android pedir). Na primeira abertura, escolha
 o registro de exemplo ou comece do zero. Atualizações instalam **por cima**,

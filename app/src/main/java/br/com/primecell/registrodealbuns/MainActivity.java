@@ -63,6 +63,8 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * ZeraDisco — registro de discografias ouvidas.
@@ -99,9 +101,12 @@ public class MainActivity extends Activity {
         String image; // arquivo local da imagem da banda (opcional)
     }
 
-    final List<Band> bands = new ArrayList<>();
-    final List<Detected> detected = new ArrayList<>();
-    final Set<String> ignoredArtists = new HashSet<>(); // normKey dos ignorados
+    // Listas/sets concorrentes: UI, sincronização, autoComplete e estatísticas
+    // acessam os mesmos dados em threads diferentes sem ConcurrentModificationException.
+    final List<Band> bands = new CopyOnWriteArrayList<>();
+    final List<Detected> detected = new CopyOnWriteArrayList<>();
+    final Set<String> ignoredArtists = Collections.newSetFromMap(new ConcurrentHashMap<>()); // normKey dos ignorados
+    final Object dataLock = new Object(); // serializa save()/importação
     boolean started; // já escolheu como começar
     // navegação: telas internas 1=álbuns 2=faixas 4=configurações; menu inferior 0=Início 1=Bandas 2=Conquistas 3=Perfil
     int screen = -2, curBand = -1, curAlbum = -1;
@@ -109,7 +114,7 @@ public class MainActivity extends Activity {
     boolean backNav = false;
     String lbUser = "", lastSync = "";
     String streamingService = "archivetune"; // archivetune | ytmusic | spotify
-    final Set<String> removedItems = new HashSet<>(); // álbuns removidos à mão não voltam sozinhos
+    final Set<String> removedItems = Collections.newSetFromMap(new ConcurrentHashMap<>()); // álbuns removidos à mão não voltam sozinhos
     long lastAutoCompleteTs = 0;
     String statsJson = ""; // cache das estatísticas do ListenBrainz (Perfil)
     boolean statsLoading = false;
@@ -119,6 +124,7 @@ public class MainActivity extends Activity {
         if (autoSync && !lbUser.isEmpty() && started) syncListenBrainz(lbUser, null, true);
         autoHandler.postDelayed(this, 5L*60*1000); } };
     long lastSyncTs = 0; // epoch ms da última sincronização OK
+    long lastFullSyncTs = 0; // última varredura completa do histórico (janela ampliada)
     String pendingImport = null;
     static final int REQ_EXPORT = 41, REQ_IMPORT = 42;
 
@@ -127,7 +133,7 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         load();
         if (!started) { showWelcome(); return; }
-        showBands();
+        showMain(0); // abre no Início (Descobertas fica visível ali)
         // Sincronização automática ao abrir e a cada 5 min com o app aberto (desligável).
         if (autoSync && !lbUser.isEmpty()) syncListenBrainz(lbUser, null, true);
         autoHandler.postDelayed(autoRunnable, 5L*60*1000);
@@ -155,7 +161,7 @@ public class MainActivity extends Activity {
 
     /** Voltar um nível (botão do celular e botões "Voltar" do app). */
     void goBack() {
-        if (navStack.isEmpty()) { showBands(); return; }
+        if (navStack.isEmpty()) { showMain(0); return; }
         int[] prev = navStack.remove(navStack.size() - 1);
         backNav = true;
         if (prev[0] == 1 && prev[1] >= 0 && prev[1] < bands.size()) showAlbums(prev[1]);
@@ -186,6 +192,7 @@ public class MainActivity extends Activity {
             lbUser = root.optString("lbUser", "");
             lastSync = root.optString("lastSync", "");
             lastSyncTs = root.optLong("lastSyncTs", 0);
+            lastFullSyncTs = root.optLong("lastFullSyncTs", 0);
             autoSync = root.optBoolean("autoSync", true);
             streamingService = root.optString("streamingService", "archivetune");
             lastAutoCompleteTs = root.optLong("lastAutoCompleteTs", 0);
@@ -204,22 +211,33 @@ public class MainActivity extends Activity {
         } catch (Exception e) { started = false; }
     }
 
-    void parseBands(JSONArray arr) throws Exception {
-        bands.clear();
-        if (arr == null) return;
+    /** Valida e monta a lista inteira sem tocar no registro atual. */
+    List<Band> parseBandsList(JSONArray arr) throws Exception {
+        List<Band> out = new ArrayList<>();
+        if (arr == null) return out;
         for (int i = 0; i < arr.length(); i++) {
-            JSONObject bo = arr.getJSONObject(i);
+            JSONObject bo = arr.getJSONObject(i); // lança se não for objeto
             Band band = new Band();
             band.name = bo.optString("name");
+            if (band.name == null || band.name.trim().isEmpty())
+                throw new Exception("banda sem nome no arquivo");
             band.trophyAt = bo.isNull("trophyAt") ? null : bo.optString("trophyAt", null);
             band.image = bo.isNull("image") ? null : bo.optString("image", null);
+            Object albumsObj = bo.opt("albums");
+            if (albumsObj != null && !(albumsObj instanceof JSONArray))
+                throw new Exception("álbuns inválidos no arquivo");
             JSONArray albums = bo.optJSONArray("albums");
             if (albums != null) for (int j = 0; j < albums.length(); j++) {
                 JSONObject ao = albums.getJSONObject(j);
                 Album al = new Album();
                 al.title = ao.optString("title"); al.year = ao.optInt("year", 0);
+                if (al.title == null || al.title.trim().isEmpty())
+                    throw new Exception("álbum sem título no arquivo");
                 al.cover = ao.isNull("cover") ? null : ao.optString("cover", null);
                 al.trophyAt = ao.isNull("trophyAt") ? null : ao.optString("trophyAt", null);
+                Object tracksObj = ao.opt("tracks");
+                if (tracksObj != null && !(tracksObj instanceof JSONArray))
+                    throw new Exception("faixas inválidas no arquivo");
                 JSONArray tracks = ao.optJSONArray("tracks");
                 if (tracks != null) for (int k = 0; k < tracks.length(); k++) {
                     JSONObject to = tracks.getJSONObject(k);
@@ -230,13 +248,19 @@ public class MainActivity extends Activity {
                 }
                 band.albums.add(al);
             }
-            bands.add(band);
+            out.add(band);
         }
+        return out;
     }
 
-    void parseDetected(JSONArray arr) {
-        detected.clear();
-        if (arr == null) return;
+    void parseBands(JSONArray arr) throws Exception {
+        List<Band> parsed = parseBandsList(arr); // valida tudo antes de substituir
+        synchronized (dataLock) { bands.clear(); bands.addAll(parsed); }
+    }
+
+    List<Detected> parseDetectedList(JSONArray arr) {
+        List<Detected> out = new ArrayList<>();
+        if (arr == null) return out;
         for (int i = 0; i < arr.length(); i++) {
             JSONObject o = arr.optJSONObject(i);
             if (o == null) continue;
@@ -248,8 +272,23 @@ public class MainActivity extends Activity {
             JSONArray tt = o.optJSONArray("tracks");
             if (tt != null) for (int k = 0; k < tt.length(); k++)
                 d.trackTitles.add(tt.optString(k));
-            if (!d.name.isEmpty()) detected.add(d);
+            if (!d.name.isEmpty()) out.add(d);
         }
+        return out;
+    }
+
+    static Set<String> parseStringSet(JSONArray arr) {
+        Set<String> out = new HashSet<>();
+        if (arr != null) for (int i = 0; i < arr.length(); i++) {
+            String v = arr.optString(i, "");
+            if (!v.isEmpty()) out.add(v);
+        }
+        return out;
+    }
+
+    void parseDetected(JSONArray arr) {
+        List<Detected> parsed = parseDetectedList(arr);
+        synchronized (dataLock) { detected.clear(); detected.addAll(parsed); }
     }
 
     /** Álbuns/bandas já completos em dados antigos contam como conquistados (sem data). */
@@ -262,12 +301,14 @@ public class MainActivity extends Activity {
     }
 
     void save() {
+        synchronized (dataLock) {
         try {
             JSONObject root = new JSONObject();
             root.put("started", started);
             root.put("lbUser", lbUser);
             root.put("lastSync", lastSync);
             root.put("lastSyncTs", lastSyncTs);
+            root.put("lastFullSyncTs", lastFullSyncTs);
             root.put("autoSync", autoSync);
             root.put("streamingService", streamingService);
             root.put("lastAutoCompleteTs", lastAutoCompleteTs);
@@ -312,10 +353,27 @@ public class MainActivity extends Activity {
                 bo.put("albums", albums); arr.put(bo);
             }
             root.put("bands", arr);
-            try (FileOutputStream out = new FileOutputStream(dataFile())) {
+            // gravação atômica: temporário + fsync + rename (nunca arquivo pela metade)
+            File tmp = new File(getFilesDir(), "registro.json.tmp");
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
                 out.write(root.toString().getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                out.getFD().sync();
             }
-        } catch (Exception ignored) {}
+            if (!tmp.renameTo(dataFile())) {
+                // reserva: alguns sistemas de arquivos não renomeiam por cima
+                try (FileInputStream in = new FileInputStream(tmp);
+                     FileOutputStream out = new FileOutputStream(dataFile())) {
+                    byte[] buf = new byte[8192]; int r;
+                    while ((r = in.read(buf)) > 0) out.write(buf, 0, r);
+                    out.flush(); out.getFD().sync();
+                }
+                tmp.delete();
+            }
+        } catch (Exception e) {
+            android.util.Log.e("ZeraDisco", "Falha ao salvar registro", e);
+        }
+        }
     }
 
     // ---------- cálculos ----------
@@ -1180,9 +1238,15 @@ public class MainActivity extends Activity {
             c.setOnClickListener(v->showTracks(bi,ai));
             root.addView(c);
         }
-        // Descobertas: seção do Início (não é aba)
-        if(!detected.isEmpty()){
-            root.addView(sectionTitle("headphones",ACCENT,"Descobertas",18));
+        // Descobertas: seção fixa do Início (não é aba), visível mesmo vazia
+        root.addView(sectionTitle("headphones",ACCENT,"Descobertas",18));
+        if(detected.isEmpty()){
+            LinearLayout empty=card();
+            empty.addView(text("Nenhuma banda descoberta ainda. Ouça 5 ou mais músicas "
+                +"diferentes de um artista fora do registro e ele aparece aqui para você "
+                +"decidir se adiciona.",14,MUTED,false));
+            root.addView(empty);
+        } else {
             TextView dsub=text("Artistas fora do registro com 5 ou mais músicas ouvidas. Você decide:",13,MUTED,false);
             dsub.setPadding(0,0,0,dp(10)); root.addView(dsub);
             addDetectedCards(root);
@@ -1345,7 +1409,7 @@ public class MainActivity extends Activity {
                     st.put("topTrackCount",bestTrackCount);
                 }
                 statsJson=st.toString(); save();
-            }catch(Exception ignored){}
+            }catch(Exception e){ android.util.Log.w("ZeraDisco","fetchStats falhou",e); }
             statsLoading=false;
             runOnUiThread(()->{ if(mainTab==3 && screen==0) refreshCurrent(); });
         }).start();
@@ -1714,7 +1778,44 @@ public class MainActivity extends Activity {
         setContentView(scroll(root));
     }
 
-    /** Aceitar uma detectada: busca a banda certa (nome exato) e importa marcando o ouvido. */
+    /** Pontua um candidato pela sobreposição das faixas ouvidas com a discografia dele. */
+    int overlapScore(Band cand, Set<String> heardTitles) {
+        if (cand == null) return -1;
+        Set<String> titles = new HashSet<>();
+        for (Album a : cand.albums) for (Track t : a.tracks) titles.add(normKey(t.title));
+        int score = 0;
+        for (String h : heardTitles) if (titles.contains(h)) score++;
+        return score;
+    }
+
+    Band fetchCandidate(ArtistHit h, Progress progress) {
+        try {
+            if (h.mbid != null && !h.mbid.isEmpty()) {
+                Band b = importFromMb(h, progress, false);
+                if (b != null && !b.albums.isEmpty()) return b;
+            }
+        } catch (Exception e) {
+            android.util.Log.w("ZeraDisco", "Candidato MusicBrainz falhou: " + h.name, e);
+        }
+        try {
+            long id = h.itunesId;
+            if (id == 0) {
+                for (ArtistHit alt : searchArtistsItunes(h.name))
+                    if (normKey(alt.name).equals(normKey(h.name))) { id = alt.itunesId; break; }
+            }
+            if (id > 0) return importFromItunes(h.name, id, progress, false);
+        } catch (Exception e) {
+            android.util.Log.w("ZeraDisco", "Candidato iTunes falhou: " + h.name, e);
+        }
+        return null;
+    }
+
+    /**
+     * Aceitar uma detectada: nome exato NÃO basta quando há homônimos.
+     * Com 1 candidato, importa. Com vários, escolhe pela sobreposição das
+     * músicas ouvidas com a discografia de cada um; empate ou zero
+     * sobreposição = avisa e mantém o card, sem importar o artista errado.
+     */
     void acceptDetected(Detected d) {
         for (Band b : bands) {
             if (normKey(b.name).equals(normKey(d.name))) {
@@ -1727,21 +1828,63 @@ public class MainActivity extends Activity {
         }
         TextView[] msg = new TextView[1];
         AlertDialog prog = progressDialog("Procurando " + d.name, msg);
+        Progress progress = m -> runOnUiThread(() -> msg[0].setText(m));
         new Thread(() -> {
-            ArtistHit hit = null;
+            List<ArtistHit> candidates = new ArrayList<>();
+            Set<String> seenIds = new HashSet<>();
             try {
                 for (ArtistHit h : searchArtistsMb(d.name))
-                    if (normKey(h.name).equals(normKey(d.name))) { hit = h; break; }
-            } catch (Exception ignored) {}
-            if (hit == null) {
-                try {
-                    for (ArtistHit h : searchArtistsItunes(d.name))
-                        if (normKey(h.name).equals(normKey(d.name))) { hit = h; break; }
-                } catch (Exception ignored) {}
+                    if (normKey(h.name).equals(normKey(d.name))
+                            && seenIds.add("mb:" + h.mbid)) candidates.add(h);
+            } catch (Exception e) {
+                android.util.Log.w("ZeraDisco", "Busca MusicBrainz falhou", e);
             }
-            final ArtistHit found = hit;
+            try {
+                for (ArtistHit h : searchArtistsItunes(d.name))
+                    if (normKey(h.name).equals(normKey(d.name))
+                            && seenIds.add("it:" + h.itunesId)) candidates.add(h);
+            } catch (Exception e) {
+                android.util.Log.w("ZeraDisco", "Busca iTunes falhou", e);
+            }
+            ArtistHit chosen = null;
+            Band prebuilt = null;
+            boolean ambiguous = false;
+            if (candidates.size() == 1) {
+                chosen = candidates.get(0);
+            } else if (candidates.size() > 1) {
+                Set<String> heardTitles = new HashSet<>();
+                for (String t : d.trackTitles) heardTitles.add(normKey(t));
+                int bestScore = 0; boolean tie = false;
+                for (ArtistHit h : candidates) {
+                    progress.update("Conferindo homônimos de " + d.name + "…");
+                    Band cand = fetchCandidate(h, progress);
+                    int score = overlapScore(cand, heardTitles);
+                    if (score > bestScore) {
+                        bestScore = score; chosen = h; prebuilt = cand; tie = false;
+                    } else if (score == bestScore && score > 0) {
+                        tie = true;
+                    }
+                }
+                if (chosen == null || tie) { ambiguous = true; chosen = null; prebuilt = null; }
+            }
+            final ArtistHit found = chosen;
+            final Band ready = prebuilt;
+            final boolean amb = ambiguous;
             runOnUiThread(() -> {
                 prog.dismiss();
+                if (amb) {
+                    AlertDialog dlg = new AlertDialog.Builder(this,
+                            android.R.style.Theme_Material_Dialog_Alert)
+                            .setTitle("Mais de um artista com esse nome")
+                            .setMessage("Achei mais de um \"" + d.name + "\" nas APIs e não "
+                                    + "consegui confirmar qual é o que você ouviu. Para não "
+                                    + "importar a discografia errada, mantive o card em "
+                                    + "Descobertas. Você pode escolher a banda certa pela busca "
+                                    + "manual em \"+ Adicionar banda\".")
+                            .setPositiveButton("Entendi", null).create();
+                    dlg.show(); styleDialog(dlg);
+                    return;
+                }
                 if (found == null) {
                     AlertDialog dlg = new AlertDialog.Builder(this,
                             android.R.style.Theme_Material_Dialog_Alert)
@@ -1753,7 +1896,7 @@ public class MainActivity extends Activity {
                     dlg.show(); styleDialog(dlg);
                     return;
                 }
-                importBandFlow(found, d);
+                importBandFlow(found, d, ready);
             });
         }).start();
     }
@@ -2455,7 +2598,7 @@ public class MainActivity extends Activity {
             if (b.trophyAt != null) abPlat++;
             for (Album a : b.albums) if (a.trophyAt != null) abGold++;
         }
-        TextView abTxt = text("ZeraDisco — versão 1.10\n"
+        TextView abTxt = text("ZeraDisco — versão 1.11\n"
                 + "Seu registro: " + bands.size() + (bands.size() == 1 ? " banda" : " bandas")
                 + " • " + abAlbums + " álbuns • " + abHeard + " de " + abTracks + " faixas ouvidas\n"
                 + "Conquistas: " + abGold + (abGold == 1 ? " Disco de Ouro" : " Discos de Ouro")
@@ -2495,6 +2638,7 @@ public class MainActivity extends Activity {
                     bands.clear(); detected.clear(); ignoredArtists.clear();
                     navStack.clear();
                     started = false; lbUser = ""; lastSync = ""; lastSyncTs = 0;
+                    lastFullSyncTs = 0; removedItems.clear(); statsJson = "";
                     showWelcome();
                 })
                 .setNegativeButton("Não, cancelar", null).create();
@@ -2532,20 +2676,39 @@ public class MainActivity extends Activity {
                         .setPositiveButton("Importar", (dlg, w) -> {
                             try {
                                 JSONObject root = new JSONObject(pendingImport);
-                                parseBands(root.optJSONArray("bands"));
-                                parseDetected(root.optJSONArray("detected"));
-                                ignoredArtists.clear();
-                                JSONArray ign = root.optJSONArray("ignoredArtists");
-                                if (ign != null) for (int i = 0; i < ign.length(); i++)
-                                    ignoredArtists.add(ign.optString(i));
-                                migrateTrophies();
-                                lbUser = root.optString("lbUser", lbUser);
-                                lastSync = root.optString("lastSync", lastSync);
-                                lastSyncTs = root.optLong("lastSyncTs", lastSyncTs);
-                                started = true; save();
+                                // valida TUDO em estruturas temporárias antes de tocar no registro
+                                List<Band> newBands = parseBandsList(root.optJSONArray("bands"));
+                                List<Detected> newDetected = parseDetectedList(root.optJSONArray("detected"));
+                                Set<String> newIgnored = parseStringSet(root.optJSONArray("ignoredArtists"));
+                                Set<String> newRemoved = parseStringSet(root.optJSONArray("removedItems"));
+                                String newLbUser = root.optString("lbUser", lbUser);
+                                String newLastSync = root.optString("lastSync", lastSync);
+                                long newLastSyncTs = root.optLong("lastSyncTs", lastSyncTs);
+                                long newLastFullSyncTs = root.optLong("lastFullSyncTs", lastFullSyncTs);
+                                String newStreaming = root.optString("streamingService", streamingService);
+                                if (!newStreaming.equals("archivetune") && !newStreaming.equals("ytmusic")
+                                        && !newStreaming.equals("spotify"))
+                                    newStreaming = "archivetune";
+                                boolean newAutoSync = root.optBoolean("autoSync", autoSync);
+                                String newStats = root.optString("statsJson", statsJson);
+                                long newAutoCompleteTs = root.optLong("lastAutoCompleteTs", lastAutoCompleteTs);
+                                synchronized (dataLock) {
+                                    bands.clear(); bands.addAll(newBands);
+                                    detected.clear(); detected.addAll(newDetected);
+                                    ignoredArtists.clear(); ignoredArtists.addAll(newIgnored);
+                                    removedItems.clear(); removedItems.addAll(newRemoved);
+                                    lbUser = newLbUser; lastSync = newLastSync;
+                                    lastSyncTs = newLastSyncTs; lastFullSyncTs = newLastFullSyncTs;
+                                    streamingService = newStreaming; autoSync = newAutoSync;
+                                    statsJson = newStats; lastAutoCompleteTs = newAutoCompleteTs;
+                                    migrateTrophies();
+                                    started = true;
+                                }
+                                save();
                                 Toast.makeText(this, "Registro importado!", Toast.LENGTH_LONG).show();
-                                showBands();
+                                showMain(0);
                             } catch (Exception e) {
+                                android.util.Log.e("ZeraDisco", "Importação recusada", e);
                                 Toast.makeText(this, "Arquivo inválido, nada foi importado.", Toast.LENGTH_LONG).show();
                             }
                             pendingImport = null;
@@ -2575,15 +2738,22 @@ public class MainActivity extends Activity {
             Set<String> heard = new HashSet<>();
             // eventos p/ detectadas: [artista, faixa, ts]
             List<Object[]> events = new ArrayList<>();
+            // Janela do histórico: varredura completa (até 20 mil listens) na
+            // sincronização manual e 1x por dia na automática; nas demais
+            // automáticas, 5 mil bastam e não pesam a cada 5 minutos.
+            boolean fullScan = !auto
+                    || System.currentTimeMillis() - lastFullSyncTs > 24L*60*60*1000;
+            int maxPages = fullScan ? 20 : 5;
+            boolean scanComplete = false;
             try {
                 long maxTs = 0;
-                for (int page = 0; page < 5; page++) {
+                for (int page = 0; page < maxPages; page++) {
                     String url = "https://api.listenbrainz.org/1/user/"
                             + URLEncoder.encode(user, "UTF-8") + "/listens?count=1000"
                             + (maxTs > 0 ? "&max_ts=" + maxTs : "");
                     HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
                     conn.setConnectTimeout(15000); conn.setReadTimeout(20000);
-                    conn.setRequestProperty("User-Agent", "ZeraDisco/1.10 (Android)");
+                    conn.setRequestProperty("User-Agent", "ZeraDisco/1.11 (Android)");
                     int code = conn.getResponseCode();
                     if (code == 404) { error = "Usuário \"" + user + "\" não encontrado no ListenBrainz. Confira o nome."; break; }
                     if (code != 200) { error = "O ListenBrainz respondeu com erro (" + code + "). Tente de novo mais tarde."; break; }
@@ -2609,12 +2779,18 @@ public class MainActivity extends Activity {
                             events.add(new Object[]{artist, track, ts});
                         }
                     }
-                    if (listens.length() < 1000 || oldest == Long.MAX_VALUE) break;
+                    if (listens.length() < 1000 || oldest == Long.MAX_VALUE) {
+                        scanComplete = true; break;
+                    }
+                    if (maxTs > 0 && oldest >= maxTs) { scanComplete = true; break; } // sem avanço
                     maxTs = oldest; // max_ts é exclusivo: pega os anteriores ao mais antigo desta página
+                    if (page == maxPages - 1) scanComplete = true; // janela ampliada esgotada
                 }
             } catch (Exception e) {
                 error = "Sem conexão ou erro de rede. Confira a internet e tente de novo.";
             }
+            if (error == null && fullScan && scanComplete)
+                lastFullSyncTs = System.currentTimeMillis();
             final String err = error;
             runOnUiThread(() -> {
                 syncing = false;
@@ -2754,7 +2930,7 @@ public class MainActivity extends Activity {
     // ---------- APIs públicas de música (discografia e capas) ----------
     // MusicBrainz + Cover Art Archive primeiro; iTunes como reserva automática;
     // Deezer como última tentativa para imagem da banda. Sem chave/senha.
-    static final String UA = "ZeraDisco/1.10 (Android)";
+    static final String UA = "ZeraDisco/1.11 (Android)";
     static long lastMbCall = 0;
 
     File coversDir() {
@@ -2956,6 +3132,10 @@ public class MainActivity extends Activity {
     }
 
     void importBandFlow(ArtistHit hit, Detected fromDetected) {
+        importBandFlow(hit, fromDetected, null);
+    }
+
+    void importBandFlow(ArtistHit hit, Detected fromDetected, Band prebuilt) {
         for (Band b : bands) {
             if (normKey(b.name).equals(normKey(hit.name))) {
                 Toast.makeText(this, "\"" + hit.name + "\" já está no seu registro.",
@@ -2967,17 +3147,42 @@ public class MainActivity extends Activity {
         AlertDialog prog = progressDialog("Importando " + hit.name, msg);
         Progress progress = m -> runOnUiThread(() -> msg[0].setText(m));
         new Thread(() -> {
-            Band band = null; String error = null;
+            Band band = prebuilt; String error = null;
             try {
-                if (hit.mbid != null && !hit.mbid.isEmpty()) {
+                if (band != null && !band.albums.isEmpty()) {
+                    // candidato já conferido na desambiguação: só faltam as capas
+                    progress.update("Baixando capas…");
+                    for (Album al : band.albums) {
+                        if (al.cover != null) continue;
+                        String file = slug(band.name) + "__" + slug(al.title) + ".jpg";
+                        al.cover = fetchAlbumCoverItunes(band.name, al.title, file);
+                    }
+                } else if (hit.mbid != null && !hit.mbid.isEmpty()) {
                     try { band = importFromMb(hit, progress); }
                     catch (Exception e) { band = null; }
                 }
                 if (band == null || band.albums.isEmpty()) {
                     long id = hit.itunesId;
                     if (id == 0) {
-                        List<ArtistHit> alt = searchArtistsItunes(hit.name);
-                        if (!alt.isEmpty()) id = alt.get(0).itunesId;
+                        // fallback iTunes: nome exato; com homônimos, só usa se
+                        // a sobreposição com o ouvido apontar um único candidato
+                        List<ArtistHit> exact = new ArrayList<>();
+                        for (ArtistHit alt : searchArtistsItunes(hit.name))
+                            if (normKey(alt.name).equals(normKey(hit.name))) exact.add(alt);
+                        if (exact.size() == 1) id = exact.get(0).itunesId;
+                        else if (exact.size() > 1 && fromDetected != null) {
+                            Set<String> heardTitles = new HashSet<>();
+                            for (String t : fromDetected.trackTitles) heardTitles.add(normKey(t));
+                            int bestScore = 0; boolean tie = false;
+                            for (ArtistHit alt : exact) {
+                                int score = overlapScore(
+                                        importFromItunes(hit.name, alt.itunesId, progress, false),
+                                        heardTitles);
+                                if (score > bestScore) { bestScore = score; id = alt.itunesId; tie = false; }
+                                else if (score == bestScore && score > 0) tie = true;
+                            }
+                            if (tie) id = 0;
+                        }
                     }
                     if (id > 0) band = importFromItunes(hit.name, id, progress);
                 }
@@ -3044,6 +3249,10 @@ public class MainActivity extends Activity {
 
     /** Discografia de estúdio via MusicBrainz (release-groups tipo Album, sem secundários). */
     Band importFromMb(ArtistHit hit, Progress progress) throws Exception {
+        return importFromMb(hit, progress, true);
+    }
+
+    Band importFromMb(ArtistHit hit, Progress progress, boolean downloadCovers) throws Exception {
         progress.update("Buscando discografia no MusicBrainz…");
         String url = "https://musicbrainz.org/ws/2/release-group/?artist=" + hit.mbid
                 + "&type=album&fmt=json&limit=100";
@@ -3103,11 +3312,13 @@ public class MainActivity extends Activity {
                 }
             } catch (Exception ignored) {}
             if (al.tracks.isEmpty()) continue;
-            // capa: Cover Art Archive, depois iTunes
-            String file = slug(band.name) + "__" + slug(al.title) + ".jpg";
-            al.cover = downloadImage("https://coverartarchive.org/release-group/"
-                    + g.optString("id") + "/front-500", file);
-            if (al.cover == null) al.cover = fetchAlbumCoverItunes(band.name, al.title, file);
+            if (downloadCovers) {
+                // capa: Cover Art Archive, depois iTunes
+                String file = slug(band.name) + "__" + slug(al.title) + ".jpg";
+                al.cover = downloadImage("https://coverartarchive.org/release-group/"
+                        + g.optString("id") + "/front-500", file);
+                if (al.cover == null) al.cover = fetchAlbumCoverItunes(band.name, al.title, file);
+            }
             band.albums.add(al);
         }
         Collections.sort(band.albums, Comparator.comparingInt(a -> a.year == 0 ? 9999 : a.year));
@@ -3116,6 +3327,10 @@ public class MainActivity extends Activity {
 
     /** Discografia via iTunes (reserva quando o MusicBrainz não responde). */
     Band importFromItunes(String artistName, long artistId, Progress progress) throws Exception {
+        return importFromItunes(artistName, artistId, progress, true);
+    }
+
+    Band importFromItunes(String artistName, long artistId, Progress progress, boolean downloadCovers) throws Exception {
         progress.update("Buscando discografia no iTunes…");
         String url = "https://itunes.apple.com/lookup?id=" + artistId
                 + "&entity=album&limit=200";
@@ -3177,7 +3392,7 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {}
             if (al.tracks.isEmpty()) continue;
             String art = a.optString("artworkUrl100", "");
-            if (!art.isEmpty()) {
+            if (downloadCovers && !art.isEmpty()) {
                 String file = slug(band.name) + "__" + slug(al.title) + ".jpg";
                 al.cover = downloadImage(art.replace("100x100", "600x600"), file);
             }
@@ -3269,7 +3484,7 @@ public class MainActivity extends Activity {
                         ArtistHit best=null; int bestOverlap=-1; boolean tie=false;
                         Map<ArtistHit,Band> fetched=new HashMap<>();
                         for(ArtistHit h:hits){
-                            Band cand=importFromItunes(b.name,h.itunesId,m->{});
+                            Band cand=importFromItunes(b.name,h.itunesId,m->{},false);
                             if(cand==null) continue;
                             fetched.put(h,cand);
                             int ov=0;
@@ -3299,9 +3514,9 @@ public class MainActivity extends Activity {
                             b.albums.add(ca); mine.add(normKey(ca.title)); changed=true;
                         }
                         Collections.sort(b.albums,Comparator.comparingInt(a->a.year==0?9999:a.year));
-                    }catch(Exception ignored){}
+                    }catch(Exception e){ android.util.Log.w("ZeraDisco","autoComplete: "+b.name,e); }
                 }
-            }catch(Exception ignored){}
+            }catch(Exception e){ android.util.Log.e("ZeraDisco","autoComplete falhou",e); }
             lastAutoCompleteTs=System.currentTimeMillis();
             autoCompleting=false;
             if(changed){ save(); runOnUiThread(()->refreshCurrent()); }
@@ -3315,7 +3530,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             int updated = 0, missing = 0; boolean netError = false;
             try {
-                for (Band b : bands) {
+                for (Band b : new ArrayList<>(bands)) {
                     if (!hasCover(b.image, "band__" + slug(b.name) + ".jpg")) {
                         String img = fetchBandImage(b.name);
                         if (img != null) { b.image = img; updated++; } else missing++;
