@@ -157,8 +157,9 @@ class ConcertFrame(
     }
 }
 
-/** Logo 1 aprovado: vinil preto com sulcos e troféu dourado no centro
- *  (imagem reaproveitada da referência; desenho vetorial é só reserva). */
+/** Logo aprovado pelo Bruno (2026-12-24): vinil preto com sulcos, centro
+ *  amarelo/dourado com furo e rastros de luz laranja à esquerda — recorte
+ *  da imagem que ele mandou (logo_vinyl); desenho vetorial é só reserva. */
 class LogoView(ctx: Context) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     override fun onDraw(c: Canvas) {
@@ -172,9 +173,12 @@ class LogoView(ctx: Context) : View(ctx) {
         )
         c.drawCircle(cx, cy, r * 1.15f, p)
         p.shader = null
-        val bmp = ArtAssets.get(context, "logo")
+        val bmp = ArtAssets.get(context, "logo_vinyl") ?: ArtAssets.get(context, "logo")
         if (bmp != null) {
-            c.drawBitmap(bmp, null, RectF(cx - r, cy - r, cx + r, cy + r), p)
+            // arte larga (vinil + rastros): encaixa inteira sem cortar
+            val scale = min(width.toFloat() / bmp.width, height.toFloat() / bmp.height)
+            val w = bmp.width * scale; val h = bmp.height * scale
+            c.drawBitmap(bmp, null, RectF(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2), p)
             return
         }
         p.color = Color.parseColor("#0A0A12")
@@ -395,6 +399,44 @@ class BarView(ctx: Context, val percent: Int, val color: Int) : View(ctx) {
     }
 }
 
+/** Gráfico de colunas (escutas por dia no Perfil), dourado/roxo. */
+class ColumnChartView(
+    ctx: Context, val values: List<Int>, val labels: List<String>
+) : View(ctx) {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    override fun onDraw(c: Canvas) {
+        if (values.isEmpty()) return
+        val maxV = maxOf(1, values.max())
+        val labelH = height * 0.16f
+        val chartH = height - labelH
+        val slot = width.toFloat() / values.size
+        val barW = slot * 0.58f
+        p.textAlign = Paint.Align.CENTER
+        for (i in values.indices) {
+            val x = slot * i + (slot - barW) / 2
+            val h = if (values[i] == 0) 3f else chartH * values[i] / maxV
+            p.shader = LinearGradient(
+                x, chartH - h, x, chartH,
+                intArrayOf(Palette.GOLD_LIGHT, Palette.GOLD, Palette.PURPLE),
+                null, Shader.TileMode.CLAMP
+            )
+            val r = barW / 2
+            c.drawRoundRect(RectF(x, chartH - h, x + barW, chartH), r, r, p)
+            p.shader = null
+            if (values[i] > 0) {
+                p.color = Palette.GOLD; p.textSize = height * 0.085f
+                p.isFakeBoldText = true
+                c.drawText("${values[i]}", x + barW / 2, chartH - h - 4f, p)
+                p.isFakeBoldText = false
+            }
+            if (i % 2 == 1 || values.size <= 7) {
+                p.color = Palette.MUTED; p.textSize = height * 0.075f
+                c.drawText(labels.getOrElse(i) { "" }, x + barW / 2, height - 2f, p)
+            }
+        }
+    }
+}
+
 /** Disco de Ouro: vinil dourado com sulcos e brilho. */
 fun drawGoldDisc(c: Canvas, cx: Float, cy: Float, r: Float, p: Paint) {
     p.shader = LinearGradient(
@@ -423,15 +465,16 @@ fun drawGoldDisc(c: Canvas, cx: Float, cy: Float, r: Float, p: Paint) {
 class MedalView(ctx: Context, val art: Bitmap?) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     override fun onDraw(c: Canvas) {
-        // moldura Platina reaproveitada da referência (coroa prata, louros,
-        // fita PLATINA); a arte da banda entra no centro dourado
-        val frame = ArtAssets.get(context, "platina_frame")
+        // medalha Platina da imagem do Bruno (2026-12-24): redonda dourada,
+        // coroa no topo, louros dos lados; arte da banda no centro
+        val frame = ArtAssets.get(context, "medal_platina")
+            ?: ArtAssets.get(context, "platina_frame")
         if (frame != null) {
             val fw = width.toFloat()
             val fh = fw * frame.height / frame.width
             val top = (height - fh) / 2f
             c.drawBitmap(frame, null, RectF(0f, top, fw, top + fh), p)
-            val cx = fw * 0.50f; val cy = top + fh * 0.52f; val r = fw * 0.205f
+            val cx = fw * 0.493f; val cy = top + fh * 0.50f; val r = fw * 0.315f
             p.style = Paint.Style.FILL
             p.shader = LinearGradient(
                 cx - r, cy - r, cx + r, cy + r,
@@ -453,7 +496,7 @@ class MedalView(ctx: Context, val art: Bitmap?) : View(ctx) {
                 drawCup(c, cx, cy, r * 0.55f, Color.parseColor("#5C3D00"), p)
             }
             p.style = Paint.Style.STROKE; p.color = Color.parseColor("#D7DEEE")
-            p.strokeWidth = r * 0.05f
+            p.strokeWidth = r * 0.035f
             c.drawCircle(cx, cy, r, p)
             p.style = Paint.Style.FILL
             return
@@ -545,13 +588,14 @@ class TrophyIconView(ctx: Context, val platina: Boolean, val art: Bitmap? = null
     override fun onDraw(c: Canvas) {
         val cx = width / 2f; val cy = height / 2f
         if (platina) {
-            // miniatura da moldura Platina da referência
-            val frame = ArtAssets.get(context, "platina_frame")
+            // miniatura da medalha Platina da imagem do Bruno
+            val frame = ArtAssets.get(context, "medal_platina")
+                ?: ArtAssets.get(context, "platina_frame")
             if (frame != null) {
                 val fw = width.toFloat(); val fh = fw * frame.height / frame.width
                 c.drawBitmap(frame, null, RectF(0f, cy - fh / 2, fw, cy + fh / 2), p)
                 if (art != null) {
-                    val r = fw * 0.19f; val ay = cy + fh * 0.02f
+                    val r = fw * 0.29f; val ay = cy
                     val save = c.save()
                     val clip = Path().apply { addCircle(cx, ay, r, Path.Direction.CW) }
                     c.clipPath(clip)

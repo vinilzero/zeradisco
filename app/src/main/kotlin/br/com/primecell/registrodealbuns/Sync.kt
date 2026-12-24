@@ -1,5 +1,6 @@
 package br.com.primecell.registrodealbuns
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -13,7 +14,10 @@ import org.json.JSONObject
  */
 object Sync {
 
-    class Result(val marked: Int, val totalListens: Int, val newDetected: Int)
+    class Result(
+        val marked: Int, val totalListens: Int, val newDetected: Int,
+        val detectedNames: List<String> = emptyList()
+    )
 
     // ---------- leitura das fontes ----------
 
@@ -85,6 +89,15 @@ object Sync {
                 "&user=${Net.enc(user)}&format=json&limit=200&page=$page"
             val (pageListens, pageTotal, totalPages) = try {
                 parseLibreFmPage(Net.httpGet(url))
+            } catch (e: HttpException) {
+                if (out.isNotEmpty()) break // mantém o já baixado
+                throw Exception(when (e.code) {
+                    404 -> "usuário não encontrado no Libre.fm: $user — " +
+                        "confira o nome nas configurações"
+                    429, in 500..599 -> "Libre.fm ocupado agora (HTTP ${e.code}); " +
+                        "tente de novo em alguns minutos"
+                    else -> "Libre.fm respondeu HTTP ${e.code}"
+                })
             } catch (e: Exception) {
                 if (out.isEmpty()) throw e else break // mantém o já baixado
             }
@@ -266,7 +279,8 @@ object Sync {
                     (fullWindow && !qualifying.containsKey(k))
             }
             store.detected.sortByDescending { it.recentTs }
-            return Result(marked, listens.size, newDetected)
+            return Result(marked, listens.size, newDetected,
+                store.detected.map { it.name })
         }
     }
 
@@ -344,6 +358,69 @@ object Sync {
             trackAlbum[k]?.let { st.put("topTrackAlbum", it) }
             st.put("topTrackCount", c)
         }
+        // Perfil completo igual ao Muse: rankings com barras, distribuição
+        // de subgêneros, escutas por dia (14 dias) e distintos
+        fun ranking(map: Map<String, Int>, disp: Map<String, String>,
+                    artistOf: Boolean): JSONArray {
+            val arr = JSONArray()
+            for ((k, c) in map.entries.sortedByDescending { it.value }.take(5)) {
+                val o = JSONObject()
+                o.put("name", disp[k] ?: k)
+                if (artistOf) o.put("artist", artistDisp[k.substringBefore("|")] ?: "")
+                o.put("count", c)
+                arr.put(o)
+            }
+            return arr
+        }
+        st.put("topArtists", ranking(artists, artistDisp, false))
+        st.put("topAlbums", ranking(albums, albumDisp, true))
+        st.put("topTracks", ranking(tracks, trackDisp, true))
+        st.put("distinctArtists", artists.size)
+        st.put("distinctAlbums", albums.size)
+        st.put("distinctTracks", tracks.size)
+        // escutas por dia nos últimos 14 dias (fuso do aparelho)
+        val dayMs = 24L * 60 * 60 * 1000
+        val todayStart = System.currentTimeMillis() / dayMs * dayMs
+        val byDay = IntArray(14)
+        var firstTs = Long.MAX_VALUE
+        for (l in listens) {
+            if (l.ts <= 0) continue
+            if (l.ts * 1000 < firstTs) firstTs = l.ts * 1000
+            val idx = 13 - ((todayStart - l.ts * 1000) / dayMs).toInt()
+            if (idx in 0..13) byDay[idx]++
+        }
+        val days = JSONArray()
+        val fmt = java.text.SimpleDateFormat("dd/MM", java.util.Locale("pt", "BR"))
+        for (i in 0..13) {
+            val o = JSONObject()
+            o.put("label", fmt.format(java.util.Date(todayStart - (13 - i) * dayMs)))
+            o.put("count", byDay[i])
+            days.put(o)
+        }
+        st.put("listensByDay", days)
+        val spanDays = if (firstTs == Long.MAX_VALUE) 1
+            else maxOf(1L, (System.currentTimeMillis() - firstTs) / dayMs + 1)
+        st.put("avgPerDay", (listens.size * 10 / spanDays) / 10.0)
+        // distribuição de subgêneros (top 5 com %)
+        try {
+            val genreCounts = HashMap<String, Int>()
+            var base = 0
+            for ((k, c) in artists.entries.sortedByDescending { it.value }.take(12)) {
+                val g = genreLookup(artistDisp[k] ?: k)?.takeIf { it.isNotEmpty() }
+                    ?: continue
+                genreCounts[g] = (genreCounts[g] ?: 0) + c
+                base += c
+            }
+            val arr = JSONArray()
+            for ((g, c) in genreCounts.entries.sortedByDescending { it.value }.take(5)) {
+                val o = JSONObject()
+                o.put("name", g)
+                o.put("count", c)
+                o.put("pct", if (base > 0) c * 100 / base else 0)
+                arr.put(o)
+            }
+            st.put("genres", arr)
+        } catch (e: Exception) { /* opcional */ }
         return st
     }
 }

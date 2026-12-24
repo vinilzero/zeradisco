@@ -46,7 +46,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * ZeraDisco 2.2.0 — reescrito do zero em Kotlin.
+ * ZeraDisco 2.2.1 — reescrito do zero em Kotlin.
  * Registro nasce vazio: o usuário adiciona/seleciona os artistas manualmente.
  * Menu inferior fixo: Início | Bandas | Conquistas | Perfil.
  * Topo: só logo/nome + engrenagem. Descobertas é seção do Início.
@@ -96,7 +96,7 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        const val VERSION = "2.2.0"
+        const val VERSION = "2.2.1"
         const val REQ_EXPORT = 41
         const val REQ_IMPORT = 42
     }
@@ -137,10 +137,14 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        when {
-            celebrating -> closeCelebration()
-            navStack.isEmpty() -> super.onBackPressed()
-            else -> goBack()
+        // Voltar navega dentro do app (faixas→álbuns→aba/Início,
+        // configurações→anterior, celebração fecha); só fecha o app
+        // estando no Início sem nada aberto (bug 2026-12-24).
+        when (BackNav.decide(screen, mainTab, navStack.isEmpty(), celebrating)) {
+            BackNav.Action.CLOSE_CELEBRATION -> closeCelebration()
+            BackNav.Action.POP_STACK -> goBack()
+            BackNav.Action.GO_HOME_TAB -> showMain(0)
+            BackNav.Action.CLOSE_APP -> super.onBackPressed()
         }
     }
 
@@ -148,7 +152,7 @@ class MainActivity : Activity() {
 
     private fun enterScreen(next: Int, band: Int, album: Int) {
         if (!backNav && screen >= 0 && (screen != next || curBand != band || curAlbum != album))
-            navStack.add(intArrayOf(screen, curBand, curAlbum))
+            navStack.add(intArrayOf(screen, curBand, curAlbum, mainTab))
         screen = next; curBand = band; curAlbum = album
     }
 
@@ -169,6 +173,7 @@ class MainActivity : Activity() {
         val prev = navStack.removeAt(navStack.lastIndex)
         backNav = true
         when {
+            prev[0] == 0 -> showMain(prev.getOrElse(3) { 0 })
             prev[0] == 1 && prev[1] in store.bands.indices -> showAlbums(prev[1])
             prev[0] == 2 && prev[1] in store.bands.indices &&
                 prev[2] in store.bands[prev[1]].albums.indices -> showTracks(prev[1], prev[2])
@@ -293,7 +298,10 @@ class MainActivity : Activity() {
         ); lp.bottomMargin = dp(12); layoutParams = lp
     }
 
-    private fun sectionTitle(icon: String, title: String): LinearLayout =
+    private fun sectionTitle(
+        icon: String, title: String, action: String? = null,
+        onAction: (() -> Unit)? = null
+    ): LinearLayout =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(14), 0, dp(10))
@@ -302,7 +310,18 @@ class MainActivity : Activity() {
             })
             addView(text(title, VisualDesign.SECTION_SP, Palette.TEXT, true).apply {
                 setPadding(dp(8), 0, 0, 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                )
             })
+            if (action != null) {
+                addView(text(action, 14, Palette.GOLD, true).apply {
+                    setPadding(dp(8), dp(6), 0, dp(6))
+                    contentDescription = action
+                    foreground = ripple()
+                    setOnClickListener { onAction?.invoke() }
+                })
+            }
         }
 
     private fun coverView(fileName: String?, label: String, sizeDp: Int, round: Boolean = false): View {
@@ -375,7 +394,7 @@ class MainActivity : Activity() {
         setPadding(dp(16), dp(10), dp(8), dp(6))
         addView(LogoView(this@MainActivity).apply {
             layoutParams = LinearLayout.LayoutParams(
-                dp(VisualDesign.LOGO_HEADER_DP), dp(VisualDesign.LOGO_HEADER_DP)
+                dp(VisualDesign.LOGO_HEADER_WIDTH_DP), dp(VisualDesign.LOGO_HEADER_DP)
             )
             contentDescription = "ZeraDisco"
         })
@@ -451,7 +470,10 @@ class MainActivity : Activity() {
                 contentDescription = label
                 foreground = ripple()
                 setOnClickListener {
-                    navStack.clear()
+                    // NÃO limpa a pilha: voltar depois do menu deve
+                    // retornar à tela/aba anterior, não fechar o app
+                    if (screen != 0 || idx != mainTab)
+                        navStack.add(intArrayOf(screen, curBand, curAlbum, mainTab))
                     showMain(idx)
                 }
             }
@@ -561,7 +583,7 @@ class MainActivity : Activity() {
         val root = rootLayout()
         root.gravity = Gravity.CENTER
         root.addView(LogoView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(132), dp(132)).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(216), dp(132)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
             }
         })
@@ -744,7 +766,7 @@ class MainActivity : Activity() {
         // Sala de Troféus resumida
         val platinas = store.bands.filter { it.earned }
         val golds = store.bands.sumOf { it.goldCount }
-        root.addView(sectionTitle("trophy", "Sala de Troféus"))
+        root.addView(sectionTitle("trophy", "Sala de Troféus", "Ver todos ›") { showMain(2) })
         val trophyCard = card(gold = platinas.isNotEmpty())
         if (platinas.isEmpty() && golds == 0) {
             trophyCard.addView(text(
@@ -760,7 +782,7 @@ class MainActivity : Activity() {
                 }
                 row.addView(MedalView(this, Net.coverBitmap(this, b.image)).apply {
                     layoutParams = LinearLayout.LayoutParams(
-                        dp(VisualDesign.MEDAL_HOME_DP), dp(64)
+                        dp(VisualDesign.MEDAL_HOME_DP), dp(112)
                     ).apply { rightMargin = dp(10) }
                 })
                 val col = LinearLayout(this).apply {
@@ -778,7 +800,7 @@ class MainActivity : Activity() {
                         " em ${isoToBr(b.trophyAt)}" else " · discografia completa!",
                     13, Palette.MUTED
                 ))
-                col.addView(outlineButton("Compartilhar conquista").apply {
+                col.addView(outlineButton("⤴  Compartilhar conquista").apply {
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
                     ).apply { topMargin = dp(8) }
@@ -820,7 +842,7 @@ class MainActivity : Activity() {
             ))
             nr.addView(ncol)
             nr.addView(IconView(this, "chevron-right", Palette.MUTED).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+                layoutParams = LinearLayout.LayoutParams(dp(44), dp(26))
             })
             nc.addView(nr)
             nc.addView(BarView(this, nextTrophy.second.pct, Palette.GOLD).apply {
@@ -847,6 +869,39 @@ class MainActivity : Activity() {
                     "Nada entra sozinho.",
                 14, Palette.MUTED
             ))
+            // nunca em silêncio: se a sincronização não pode rodar ou
+            // falhou, o motivo aparece aqui com o caminho para resolver
+            when {
+                !store.syncConfigured() -> {
+                    c.addView(text(
+                        "⚠ Sincronização parada: falta o usuário do " +
+                            if (store.syncSource == "librefm") "Libre.fm"
+                            else "ListenBrainz" +
+                            ". Sem ele, as músicas ouvidas não chegam aqui.",
+                        14, Palette.GOLD, true
+                    ).apply { setPadding(0, dp(8), 0, 0) })
+                    c.addView(button("Preencher nas configurações", Palette.GOLD,
+                        Color.parseColor("#3D2800")).apply {
+                        setOnClickListener { showSettings() }
+                    })
+                }
+                store.lastSyncError.isNotEmpty() -> {
+                    c.addView(text(
+                        "⚠ Última sincronização falhou: ${store.lastSyncError}",
+                        14, Palette.GOLD, true
+                    ).apply { setPadding(0, dp(8), 0, 0) })
+                    c.addView(button("Tentar sincronizar agora", Palette.GOLD,
+                        Color.parseColor("#3D2800")).apply {
+                        setOnClickListener { syncNow(silent = false) }
+                    })
+                }
+                store.lastSync.isNotEmpty() -> c.addView(text(
+                    "Última sincronização: ${store.lastSync} · " +
+                        (if (store.syncSource == "librefm") "Libre.fm"
+                        else "ListenBrainz") + " @${store.currentUser()}",
+                    12, Palette.MUTED
+                ).apply { setPadding(0, dp(8), 0, 0) })
+            }
             root.addView(c)
         } else {
             for (d in store.detected) {
@@ -945,7 +1000,7 @@ class MainActivity : Activity() {
             if (wins.isNotEmpty()) col.addView(text(wins, 13, Palette.GOLD))
             r.addView(col)
             r.addView(IconView(this, "chevron-right", Palette.MUTED).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+                layoutParams = LinearLayout.LayoutParams(dp(44), dp(26))
             })
             c.addView(r)
             c.addView(BarView(this, band.pct,
@@ -1242,7 +1297,7 @@ class MainActivity : Activity() {
             }
             col.addView(MedalView(this, Net.coverBitmap(this, b.image)).apply {
                 layoutParams = LinearLayout.LayoutParams(
-                    dp(VisualDesign.MEDAL_TROPHIES_WIDTH_DP), dp(184)
+                    dp(VisualDesign.MEDAL_TROPHIES_WIDTH_DP), dp(257)
                 )
             })
             col.addView(pill("♛ PLATINA"))
@@ -1353,7 +1408,7 @@ class MainActivity : Activity() {
             col.addView(text(summary, 13, Palette.MUTED))
             header.addView(col)
             val chevron = IconView(this, "chevron-down", Palette.MUTED).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+                layoutParams = LinearLayout.LayoutParams(dp(44), dp(26))
                 rotation = if (expandedShelf.contains(band.name)) 180f else 0f
             }
             header.addView(chevron)
@@ -1476,7 +1531,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(8), 0, dp(6))
         }
         head.addView(LogoView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(92), dp(92))
+            layoutParams = LinearLayout.LayoutParams(dp(150), dp(92))
         })
         val userLabel = when {
             store.syncSource == "librefm" && store.libreUser.isNotBlank() -> "@${store.libreUser}"
@@ -1506,7 +1561,16 @@ class MainActivity : Activity() {
             "Tempo ouvindo" to if (durationMs > 0) {
                 val min = durationMs / 60000
                 if (min >= 60) "${min / 60}h${(min % 60).toString().padStart(2, '0')}" else "${min}min"
-            } else "—"
+            } else "—",
+            "Artistas distintos" to
+                (stats?.optInt("distinctArtists", 0)?.takeIf { it > 0 }?.toString() ?: "—"),
+            "Álbuns distintos" to
+                (stats?.optInt("distinctAlbums", 0)?.takeIf { it > 0 }?.toString() ?: "—"),
+            "Músicas distintas" to
+                (stats?.optInt("distinctTracks", 0)?.takeIf { it > 0 }?.toString() ?: "—"),
+            "Média por dia" to
+                (stats?.optDouble("avgPerDay", 0.0)?.takeIf { it > 0 }
+                    ?.let { "%.1f".format(it).replace(".", ",") } ?: "—")
         )
         for (chunk in numbers.chunked(2)) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1545,6 +1609,106 @@ class MainActivity : Activity() {
                 )
             })
             root.addView(c)
+        }
+        // gráficos e rankings (Perfil completo igual ao Muse)
+        if (stats != null) {
+            val days = stats.optJSONArray("listensByDay")
+            if (days != null && days.length() > 0) {
+                root.addView(sectionTitle("chart", "Escutas por dia"))
+                val c = card()
+                val values = (0 until days.length()).map {
+                    days.optJSONObject(it)?.optInt("count", 0) ?: 0
+                }
+                val labels = (0 until days.length()).map {
+                    days.optJSONObject(it)?.optString("label", "") ?: ""
+                }
+                c.addView(ColumnChartView(this, values, labels).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(150)
+                    )
+                    contentDescription = "Gráfico de escutas dos últimos 14 dias"
+                })
+                c.addView(text("Últimos 14 dias · fonte de sincronização",
+                    12, Palette.MUTED).apply { setPadding(0, dp(6), 0, 0) })
+                root.addView(c)
+            }
+            fun rankingCard(title: String, key: String, withArtist: Boolean) {
+                val arr = stats.optJSONArray(key) ?: return
+                if (arr.length() == 0) return
+                root.addView(sectionTitle("music", title))
+                val c = card()
+                val maxC = maxOf(1, (0 until arr.length()).maxOf {
+                    arr.optJSONObject(it)?.optInt("count", 0) ?: 0
+                })
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val name = o.optString("name", "")
+                    val artist = o.optString("artist", "")
+                    val count = o.optInt("count", 0)
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(0, dp(5), 0, dp(5))
+                    }
+                    row.addView(text("${i + 1}º", 13, Palette.GOLD, true).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(34),
+                            ViewGroup.LayoutParams.WRAP_CONTENT)
+                    })
+                    val col = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+                    col.addView(text(
+                        if (withArtist && artist.isNotEmpty()) "$name — $artist" else name,
+                        14, Palette.TEXT, true
+                    ).apply { maxLines = 1 })
+                    col.addView(BarView(this, count * 100 / maxC, Palette.GOLD).apply {
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(8)
+                        ).apply { topMargin = dp(4) }
+                    })
+                    row.addView(col)
+                    row.addView(text("${count}x", 13, Palette.GOLD, true).apply {
+                        setPadding(dp(8), 0, 0, 0)
+                    })
+                    c.addView(row)
+                }
+                root.addView(c)
+            }
+            // distribuição de subgêneros com barras e %
+            val genres = stats.optJSONArray("genres")
+            if (genres != null && genres.length() > 1) {
+                root.addView(sectionTitle("disc", "Subgêneros que você ouve"))
+                val c = card()
+                for (i in 0 until genres.length()) {
+                    val o = genres.optJSONObject(i) ?: continue
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(0, dp(5), 0, dp(5))
+                    }
+                    val col = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+                    col.addView(text(o.optString("name", ""), 14, Palette.TEXT, true))
+                    col.addView(BarView(this, o.optInt("pct", 0), Palette.PURPLE).apply {
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(8)
+                        ).apply { topMargin = dp(4) }
+                    })
+                    row.addView(col)
+                    row.addView(text("${o.optInt("pct", 0)}%", 13, Palette.GOLD, true)
+                        .apply { setPadding(dp(8), 0, 0, 0) })
+                    c.addView(row)
+                }
+                root.addView(c)
+            }
+            rankingCard("Artistas mais ouvidos", "topArtists", false)
+            rankingCard("Álbuns mais ouvidos", "topAlbums", true)
+            rankingCard("Músicas mais ouvidas", "topTracks", true)
         }
         // tops com imagem
         fun topRow(label: String, thumb: View, value: String, count: Int): LinearLayout {
@@ -2058,9 +2222,27 @@ class MainActivity : Activity() {
     // ---------- sincronização ----------
 
     private fun syncNow(silent: Boolean) {
-        if (syncing || !store.syncConfigured()) return
+        if (syncing) {
+            if (!silent) toast("Sincronização já está rodando…")
+            return
+        }
+        if (!store.syncConfigured()) {
+            if (!silent) toast(
+                "Sincronização sem usuário: preencha o usuário do " +
+                    if (store.syncSource == "librefm") "Libre.fm" else "ListenBrainz" +
+                    " nas configurações (engrenagem)."
+            )
+            return
+        }
         syncing = true
-        val full = System.currentTimeMillis() - store.lastFullSyncTs > 24L * 60 * 60 * 1000
+        if (!silent) toast(
+            "Sincronizando com " +
+                if (store.syncSource == "librefm") "Libre.fm" else "ListenBrainz" +
+                " (@${store.currentUser()})…"
+        )
+        // manual sempre leitura completa: Descobertas recalcula na hora
+        val full = !silent ||
+            System.currentTimeMillis() - store.lastFullSyncTs > 24L * 60 * 60 * 1000
         Thread {
             var result: Sync.Result? = null
             var error: String? = null
@@ -2087,10 +2269,12 @@ class MainActivity : Activity() {
                     when {
                         error != null -> toast("Sincronização falhou: $error")
                         result != null -> toast(
-                            "Sincronizado: ${result.marked} faixa(s) marcada(s)" +
-                                if (result.newDetected > 0)
-                                    " · ${result.newDetected} descoberta(s) nova(s) no Início"
-                                else ""
+                            "Sincronizado: ${result.totalListens} escuta(s) lida(s) · " +
+                                "${result.marked} faixa(s) marcada(s)" +
+                                if (result.detectedNames.isNotEmpty())
+                                    " · Descobertas: " +
+                                        result.detectedNames.joinToString(", ")
+                                else " · nenhuma descoberta com 5+ músicas ainda"
                         )
                     }
                 }
@@ -2269,7 +2453,7 @@ class MainActivity : Activity() {
         }
         if (album == null) {
             col.addView(MedalView(this, Net.coverBitmap(this, band.image, 640)).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(300), dp(184))
+                layoutParams = LinearLayout.LayoutParams(dp(260), dp(279))
             })
             col.addView(text(band.name, 22, Palette.TEXT, true))
             col.addView(text("Discografia completa!", 15, Palette.GOLD, true))
@@ -2295,7 +2479,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(12), 0, 0)
         }
         logoRow.addView(LogoView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(26))
         })
         logoRow.addView(text("ZeraDisco", 14, Palette.TEXT, true).apply {
             setPadding(dp(6), 0, 0, 0)

@@ -111,6 +111,15 @@ class Store(private val ctx: Context) {
             libreUser = root.optString("libreUser",
                 settings?.optString("librefm_username",
                     settings?.optString("libre_username", "") ?: "") ?: "")
+            // Causa do Jethro Tull não sincronizar (2026-12-24): o backup
+            // do Muse traz sync_source=librefm SEM librefm_username; após
+            // instalação limpa o usuário ficava vazio, syncConfigured()
+            // falso e a sincronização nunca rodava, sem aviso. Mesmo nome
+            // nas duas fontes é o caso comum: reaproveita o do ListenBrainz
+            // como usuário do Libre.fm (editável nas configurações; se não
+            // existir lá, o erro aparece na tela).
+            if (syncSource == "librefm" && libreUser.isBlank() && lbUser.isNotBlank())
+                libreUser = lbUser
             streamingService = root.optString("streamingService", "archivetune")
                 .takeIf { it in setOf("archivetune", "ytmusic", "spotify") } ?: "archivetune"
             autoSync = root.optBoolean("autoSync", true)

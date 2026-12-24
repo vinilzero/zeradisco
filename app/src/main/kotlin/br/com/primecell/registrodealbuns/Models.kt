@@ -278,9 +278,10 @@ object VisualDesign {
     const val BUTTON_RADIUS_DP = 16
     const val MENU_RADIUS_DP = 28
     const val LOGO_HEADER_DP = 52
+    const val LOGO_HEADER_WIDTH_DP = 86 // vinil + rastros de luz (arte larga)
     const val RING_DP = 112
     const val MEDAL_HOME_DP = 104
-    const val MEDAL_TROPHIES_WIDTH_DP = 300
+    const val MEDAL_TROPHIES_WIDTH_DP = 240
     const val TITLE_SP = 24
     const val SECTION_SP = 19
     /** Engrenagem discreta: desenho bem menor que o alvo de toque. */
@@ -297,6 +298,24 @@ object VisualDesign {
  * -> "Rock psicodélico", "heavy metal" -> "Metal" etc. Sem tag específica,
  * devolve o gênero amplo como veio — nunca inventa subgênero.
  */
+/**
+ * Botão voltar do Android (bug 2026-12-24: fechava o app em vez de
+ * voltar): navega dentro do app e só fecha na tela inicial (Início,
+ * sem celebração e sem pilha). Puro e testável.
+ */
+object BackNav {
+    enum class Action { CLOSE_APP, CLOSE_CELEBRATION, POP_STACK, GO_HOME_TAB }
+    fun decide(
+        screen: Int, mainTab: Int, stackEmpty: Boolean, celebrating: Boolean
+    ): Action = when {
+        celebrating -> Action.CLOSE_CELEBRATION
+        screen != 0 -> if (stackEmpty) Action.GO_HOME_TAB else Action.POP_STACK
+        mainTab != 0 -> Action.GO_HOME_TAB
+        !stackEmpty -> Action.POP_STACK
+        else -> Action.CLOSE_APP
+    }
+}
+
 object Subgenre {
     private val specific = listOf(
         "progressive metal" to "Metal progressivo",

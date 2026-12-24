@@ -591,7 +591,7 @@ fun main(args: Array<String>) {
         VisualDesign.BUTTON_RADIUS_DP >= 16 && VisualDesign.MENU_RADIUS_DP >= 28)
     check("visual logo/anél/medalha em destaque",
         VisualDesign.LOGO_HEADER_DP >= 52 && VisualDesign.RING_DP >= 112 &&
-        VisualDesign.MEDAL_TROPHIES_WIDTH_DP >= 300)
+        VisualDesign.MEDAL_TROPHIES_WIDTH_DP >= 240)
     check("fonte: fundo de show atrás de tudo",
         mainSrc.contains("ConcertBackdrop(this)") &&
         viewsSrc.contains("class ConcertBackdrop"))
@@ -635,7 +635,7 @@ fun main(args: Array<String>) {
         iconFg.contains("troféu") && iconFg.contains("#FFC21C"))
     check("ícone launcher: fundo roxo de show em degradê",
         iconBg.contains("gradient") && iconBg.contains("#2A1052"))
-    check("fonte: versão 2.2.0", mainSrc.contains("const val VERSION = \"2.2.0\""))
+    check("fonte: versão 2.2.1", mainSrc.contains("const val VERSION = \"2.2.1\""))
 
 
     // subgênero específico (tags) em pt-BR, sem inventar
@@ -662,6 +662,114 @@ fun main(args: Array<String>) {
         mainSrc.contains("ÁLBUM MAIS OUVIDO") &&
         mainSrc.contains("MÚSICA MAIS OUVIDA") &&
         mainSrc.contains("trkAlbum?.cover"))
+
+    // ===== v2.2.1: logo/conquista das imagens + sync + voltar =====
+    check("artes novas embutidas (logo vinil, medalha platina)",
+        listOf("logo_vinyl", "medal_platina").all {
+            val f = File(artDir, "$it.b64"); f.exists() && f.length() > 5000
+        })
+    check("fonte: logo vinil centro dourado + rastros",
+        viewsSrc.contains("logo_vinyl") && viewsSrc.contains("rastros de luz"))
+    check("fonte: medalha platina da imagem com arte no centro",
+        viewsSrc.contains("medal_platina"))
+    check("fonte: Sala de Troféus com Ver todos e compartilhar vazado",
+        mainSrc.contains("Ver todos ›") &&
+        mainSrc.contains("Compartilhar conquista") &&
+        mainSrc.contains("♛ PLATINA") && mainSrc.contains("Conquistada"))
+    // resposta REAL do Libre.fm (2026-12-24): 7 músicas distintas de
+    // Jethro Tull + nowplaying repetida — tem que virar Descoberta
+    val jethroJson = File(fixtures, "librefm-jethro.json").readText()
+    val (jethroListens, _, _) = Sync.parseLibreFmPage(jethroJson)
+    check("librefm real: nowplaying fora, 7 escutas",
+        jethroListens.size == 7 &&
+        jethroListens.map { trackKey(it.track) }.distinct().size == 7 &&
+        jethroListens.all { it.artist == "Jethro Tull" })
+    val sJethro = Store(Context())
+    val rJethro = Sync.applyListens(sJethro, jethroListens, fullWindow = true)
+    check("librefm real: Jethro Tull entra em Descobertas",
+        rJethro.newDetected == 1 &&
+        sJethro.detected.firstOrNull()?.name == "Jethro Tull" &&
+        (sJethro.detected.firstOrNull()?.count ?: 0) >= 5 &&
+        rJethro.detectedNames.contains("Jethro Tull"))
+    // causa raiz: backup Muse sync_source=librefm sem librefm_username
+    val sBackup = Store(Context())
+    sBackup.apply(JSONObject("""{"bands":[],"settings":{
+        "sync_source":"librefm","listenbrainz_username":"BrunoWolf"}}"""))
+    check("backup sem usuário Libre.fm reaproveita o do ListenBrainz",
+        sBackup.syncSource == "librefm" && sBackup.libreUser == "BrunoWolf" &&
+        sBackup.syncConfigured())
+    val sBackup2 = Store(Context())
+    sBackup2.apply(JSONObject("""{"bands":[],"settings":{
+        "sync_source":"librefm","librefm_username":"outro",
+        "listenbrainz_username":"BrunoWolf"}}"""))
+    check("usuário Libre.fm do backup é respeitado",
+        sBackup2.libreUser == "outro")
+    check("fonte: sync manual completa com feedback claro",
+        mainSrc.contains("Sincronizando com") &&
+        mainSrc.contains("escuta(s) lida(s)") &&
+        mainSrc.contains("Descobertas:") &&
+        mainSrc.contains("Sincronização parada: falta o usuário") &&
+        mainSrc.contains("Última sincronização falhou"))
+    // botão voltar: só fecha no Início sem nada aberto
+    check("voltar: celebração fecha a celebração",
+        BackNav.decide(0, 0, true, true) == BackNav.Action.CLOSE_CELEBRATION)
+    check("voltar: faixas volta na pilha",
+        BackNav.decide(2, 1, false, false) == BackNav.Action.POP_STACK)
+    check("voltar: configurações sem pilha vai ao Início",
+        BackNav.decide(4, 0, true, false) == BackNav.Action.GO_HOME_TAB)
+    check("voltar: outra aba volta ao Início, não fecha",
+        BackNav.decide(0, 2, true, false) == BackNav.Action.GO_HOME_TAB)
+    check("voltar: Início com pilha volta na pilha",
+        BackNav.decide(0, 0, false, false) == BackNav.Action.POP_STACK)
+    check("voltar: só fecha no Início limpo",
+        BackNav.decide(0, 0, true, false) == BackNav.Action.CLOSE_APP)
+    check("fonte: menu não limpa a pilha de navegação",
+        !mainSrc.contains("navStack.clear()\n                    showMain(idx)") &&
+        mainSrc.contains("BackNav.decide(screen, mainTab"))
+
+
+    // Perfil completo: rankings, dias, distintos, subgêneros
+    val nowSec = System.currentTimeMillis() / 1000
+    val profListens221 = listOf(
+        Listen("Jethro Tull", "Aqualung", "Aqualung", nowSec),
+        Listen("Jethro Tull", "Aqualung", "Aqualung", nowSec - 86400),
+        Listen("Jethro Tull", "Locomotive Breath", "Aqualung", nowSec - 86400),
+        Listen("Angra", "Carry On", "Angels Cry", nowSec - 2 * 86400)
+    )
+    val profStats221 = Sync.buildStats(profListens221, 4, "librefm", "teste") { a ->
+        if (a == "Jethro Tull") "Rock progressivo" else "Metal"
+    }
+    check("perfil: distintos e média",
+        profStats221.optInt("distinctArtists") == 2 &&
+        profStats221.optInt("distinctAlbums") == 2 &&
+        profStats221.optInt("distinctTracks") == 3 &&
+        profStats221.optDouble("avgPerDay") > 0)
+    check("perfil: ranking artistas/álbuns/músicas",
+        profStats221.optJSONArray("topArtists")?.optJSONObject(0)
+            ?.optString("name") == "Jethro Tull" &&
+        profStats221.optJSONArray("topAlbums")?.optJSONObject(0)
+            ?.optInt("count") == 3 &&
+        profStats221.optJSONArray("topTracks")?.optJSONObject(0)
+            ?.optString("name") == "Aqualung")
+    check("perfil: escutas por dia 14 colunas",
+        profStats221.optJSONArray("listensByDay")?.length() == 14 &&
+        (0 until 14).sumOf {
+            profStats221.optJSONArray("listensByDay")!!.optJSONObject(it).optInt("count")
+        } == 4)
+    check("perfil: distribuição de subgêneros com %",
+        profStats221.optJSONArray("genres")?.optJSONObject(0)
+            ?.optString("name") == "Rock progressivo" &&
+        profStats221.optJSONArray("genres")!!.optJSONObject(0).optInt("pct") == 75)
+    check("fonte: Perfil com gráficos e rankings igual ao Muse",
+        mainSrc.contains("Escutas por dia") &&
+        mainSrc.contains("ColumnChartView") &&
+        mainSrc.contains("Subgêneros que você ouve") &&
+        mainSrc.contains("Artistas mais ouvidos") &&
+        mainSrc.contains("Álbuns mais ouvidos") &&
+        mainSrc.contains("Músicas mais ouvidas") &&
+        mainSrc.contains("Progresso por banda") &&
+        viewsSrc.contains("class ColumnChartView"))
+
 
     println("== $passed passaram, $failed falharam ==")
     if (failed > 0) kotlin.system.exitProcess(1)
