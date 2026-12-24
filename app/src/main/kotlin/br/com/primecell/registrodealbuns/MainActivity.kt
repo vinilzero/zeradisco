@@ -46,7 +46,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * ZeraDisco 2.2.1 — reescrito do zero em Kotlin.
+ * ZeraDisco 2.2.2 — reescrito do zero em Kotlin.
  * Registro nasce vazio: o usuário adiciona/seleciona os artistas manualmente.
  * Menu inferior fixo: Início | Bandas | Conquistas | Perfil.
  * Topo: só logo/nome + engrenagem. Descobertas é seção do Início.
@@ -96,7 +96,7 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        const val VERSION = "2.2.1"
+        const val VERSION = "2.2.2"
         const val REQ_EXPORT = 41
         const val REQ_IMPORT = 42
     }
@@ -410,7 +410,7 @@ class MainActivity : Activity() {
             "Sua jornada musical em conquistas", 12, Palette.MUTED
         ).apply { includeFontPadding = false })
         addView(titles)
-        // engrenagem discreta igual ao Muse: desenho de 16dp dentro do
+        // engrenagem discreta igual ao Muse: desenho de 14dp dentro do
         // alvo de toque de 48dp (antes ocupava o cabeçalho inteiro)
         val gearPad = dp(VisualDesign.gearPaddingDp())
         addView(IconView(this@MainActivity, "gear", Palette.MUTED).apply {
@@ -1363,7 +1363,7 @@ class MainActivity : Activity() {
                         ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(10) }
                     setOnClickListener { celebrate(band, album) }
                 }
-                cell.addView(TrophyIconView(this, false).apply {
+                cell.addView(TrophyIconView(this, false, Net.coverBitmap(this, album.cover) ?: Net.coverBitmap(this, band.image)).apply {
                     layoutParams = LinearLayout.LayoutParams(dp(72), dp(72))
                 })
                 cell.addView(text(album.title, 13, Palette.TEXT, true).apply {
@@ -1450,7 +1450,7 @@ class MainActivity : Activity() {
                         setPadding(0, dp(5), 0, dp(5))
                     }
                     if (album.earned) {
-                        r.addView(TrophyIconView(this@MainActivity, false).apply {
+                        r.addView(TrophyIconView(this@MainActivity, false, Net.coverBitmap(this@MainActivity, album.cover) ?: Net.coverBitmap(this@MainActivity, band.image)).apply {
                             layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
                                 rightMargin = dp(10)
                             }
@@ -2463,7 +2463,7 @@ class MainActivity : Activity() {
                 13, Palette.MUTED
             ))
         } else {
-            col.addView(TrophyIconView(this, false).apply {
+            col.addView(TrophyIconView(this, false, Net.coverBitmap(this, album.cover, 640) ?: Net.coverBitmap(this, band.image, 640)).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(170), dp(170))
             })
             col.addView(text(album.title, 21, Palette.TEXT, true).apply {
@@ -2580,25 +2580,16 @@ class MainActivity : Activity() {
                 p.style = Paint.Style.FILL
                 val cx = w / 2f
                 if (album == null) {
-                    val frameBmp = ArtAssets.get(this, "platina_frame")
-                    if (frameBmp != null) {
-                        c.drawBitmap(frameBmp, null, RectF(90f, 150f, w - 90f, 700f), p)
-                        val artBmp = Net.coverBitmap(this, band.image, 800)
-                        if (artBmp != null) {
-                            val save = c.save()
-                            val clip = android.graphics.Path().apply {
-                                addCircle(cx, 436f, 185f, android.graphics.Path.Direction.CW)
-                            }
-                            c.clipPath(clip)
-                            c.drawBitmap(artBmp, null,
-                                RectF(cx - 185f, 251f, cx + 185f, 621f), p)
-                            c.restoreToCount(save)
-                        }
-                    } else {
-                        drawMedal(c, cx, 430f, 300f, Net.coverBitmap(this, band.image, 800), p)
-                    }
+                    if (!drawIllustratedDisc(this, c, cx, 410f, 290f, true,
+                            Net.coverBitmap(this, band.image, 800), p))
+                        drawMedal(c, cx, 410f, 290f, Net.coverBitmap(this, band.image, 800), p)
+                    drawDiscName(c, cx, 790f, 290f, true, p)
                 } else {
-                    drawGoldDisc(c, cx, 430f, 300f, p)
+                    val goldArt = Net.coverBitmap(this, album.cover, 800)
+                        ?: Net.coverBitmap(this, band.image, 800)
+                    if (!drawIllustratedDisc(this, c, cx, 410f, 300f, false, goldArt, p))
+                        drawAwardDisc(c, cx, 410f, 300f, platina = false, goldArt, p)
+                    drawDiscName(c, cx, 790f, 300f, false, p)
                 }
                 fun fitText(text: String, maxWidth: Float, startSize: Float): String {
                     p.textSize = startSize

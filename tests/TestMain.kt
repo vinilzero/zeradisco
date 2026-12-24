@@ -306,8 +306,8 @@ fun main(args: Array<String>) {
     check("layout menu cabe 640dp", MainLayout.menuFitsScreen(640))
     check("layout menu cabe 800dp", MainLayout.menuFitsScreen(800))
     check("layout 4 itens de menu", MainLayout.MENU_ITEMS == 4)
-    check("layout engrenagem alvo 48 desenho discreto 16",
-        MainLayout.GEAR_TOUCH_DP == 48 && MainLayout.GEAR_DRAW_DP == 16)
+    check("layout engrenagem alvo 48 desenho discreto 14",
+        MainLayout.GEAR_TOUCH_DP == 48 && MainLayout.GEAR_DRAW_DP == 14)
     // estrutura no código-fonte: alturas explícitas, ordem topo->conteúdo->menu
     val rootDir = fixtures.absoluteFile.parentFile.parentFile
     val mainSrc = File(rootDir, "app/src/main/kotlin/br/com/primecell/registrodealbuns/MainActivity.kt").readText()
@@ -586,7 +586,7 @@ fun main(args: Array<String>) {
 
     // ===== v2.2.0: refino visual igual ao Muse/referências =====
     check("visual engrenagem discreta (desenho <= 1/3 do toque)",
-        VisualDesign.gearIsDiscreet() && VisualDesign.gearPaddingDp() == 16)
+        VisualDesign.gearIsDiscreet() && VisualDesign.gearPaddingDp() == 17)
     check("visual cards bem arredondados", VisualDesign.CARD_RADIUS_DP >= 20 &&
         VisualDesign.BUTTON_RADIUS_DP >= 16 && VisualDesign.MENU_RADIUS_DP >= 28)
     check("visual logo/anél/medalha em destaque",
@@ -597,18 +597,16 @@ fun main(args: Array<String>) {
         viewsSrc.contains("class ConcertBackdrop"))
     check("fonte: artes reaproveitadas das referências",
         viewsSrc.contains("ArtAssets.get(context, \"logo\")") &&
-        viewsSrc.contains("ArtAssets.get(context, \"platina_frame\")") &&
-        viewsSrc.contains("ArtAssets.get(context, \"medal_gold\")") &&
         viewsSrc.contains("\"concert_bg\""))
     val artDir = File(rootDir, "app/src/main/assets/art")
     check("artes embutidas no APK (fundo, logo, platina, medalha)",
-        listOf("concert_bg", "logo", "platina_frame", "medal_gold").all {
+        listOf("concert_bg", "logo").all {
             val f = File(artDir, "$it.b64"); f.exists() && f.length() > 10000
         })
     check("fonte: título Zera branco + Disco dourado e subtítulo",
         mainSrc.contains("brandText") &&
         mainSrc.contains("Sua jornada musical em conquistas"))
-    check("fonte: engrenagem com padding que centra 16dp em 48dp",
+    check("fonte: engrenagem com padding que centra 14dp em 48dp",
         mainSrc.contains("VisualDesign.gearPaddingDp()") &&
         !mainSrc.contains("setPadding(dp(14), dp(14), dp(14), dp(14))"))
     check("fonte: menu flutuante degradê e ícone de música em Bandas",
@@ -624,8 +622,9 @@ fun main(args: Array<String>) {
         mainSrc.contains("goldBg()") && mainSrc.contains("outlineButton"))
     check("fonte: cards em degradê com sombra",
         mainSrc.contains("cardBg") && mainSrc.contains("elevation = dp(6)"))
-    check("fonte: medalha Platina com arte da banda no centro",
-        viewsSrc.contains("platina_frame") && viewsSrc.contains("addCircle(cx, cy, r * 0.92f"))
+    check("fonte: disco de platina com arte da banda no centro",
+        viewsSrc.contains("drawPlatinumDisc") &&
+        viewsSrc.contains("drawAwardDisc"))
     val iconFg = File(rootDir,
         "app/src/main/res/drawable/ic_launcher_foreground.xml").readText()
     val iconBg = File(rootDir,
@@ -635,7 +634,7 @@ fun main(args: Array<String>) {
         iconFg.contains("troféu") && iconFg.contains("#FFC21C"))
     check("ícone launcher: fundo roxo de show em degradê",
         iconBg.contains("gradient") && iconBg.contains("#2A1052"))
-    check("fonte: versão 2.2.1", mainSrc.contains("const val VERSION = \"2.2.1\""))
+    check("fonte: versão 2.2.2", mainSrc.contains("const val VERSION = \"2.2.2\""))
 
 
     // subgênero específico (tags) em pt-BR, sem inventar
@@ -664,14 +663,17 @@ fun main(args: Array<String>) {
         mainSrc.contains("trkAlbum?.cover"))
 
     // ===== v2.2.1: logo/conquista das imagens + sync + voltar =====
-    check("artes novas embutidas (logo vinil, medalha platina)",
-        listOf("logo_vinyl", "medal_platina").all {
+    check("artes novas embutidas (logo vinil)",
+        listOf("logo_vinyl").all {
             val f = File(artDir, "$it.b64"); f.exists() && f.length() > 5000
         })
-    check("fonte: logo vinil centro dourado + rastros",
-        viewsSrc.contains("logo_vinyl") && viewsSrc.contains("rastros de luz"))
-    check("fonte: medalha platina da imagem com arte no centro",
-        viewsSrc.contains("medal_platina"))
+    check("fonte: logo opcao 2 da grade (vinil, centro dourado, trofeu)",
+        viewsSrc.contains("logo_option2") &&
+        File(artDir, "logo_option2.b64").exists() &&
+        File(rootDir, "app/src/main/res/drawable-nodpi/ic_launcher_fg.png").exists() &&
+        File(rootDir, "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png").exists())
+    check("fonte: disco de platina com arte no centro",
+        viewsSrc.contains("drawPlatinumDisc"))
     check("fonte: Sala de Troféus com Ver todos e compartilhar vazado",
         mainSrc.contains("Ver todos ›") &&
         mainSrc.contains("Compartilhar conquista") &&
@@ -770,6 +772,45 @@ fun main(args: Array<String>) {
         mainSrc.contains("Progresso por banda") &&
         viewsSrc.contains("class ColumnChartView"))
 
+
+    // ===== v2.2.2: engrenagem menor + discos de ouro/platina =====
+    check("engrenagem desenho 14dp em toque 48dp",
+        MainLayout.GEAR_DRAW_DP == 14 && MainLayout.GEAR_TOUCH_DP == 48 &&
+        VisualDesign.gearIsDiscreet() && VisualDesign.gearPaddingDp() == 17)
+    check("fonte: IconView respeita padding (desenho nao ocupa o toque)",
+        viewsSrc.contains("width - paddingLeft - paddingRight") &&
+        viewsSrc.contains("paddingLeft + w / 2"))
+    check("fonte: disco de ouro de verdade (dourado, sulcos, arte)",
+        viewsSrc.contains("fun drawAwardDisc") &&
+        viewsSrc.contains("sulcos do vinil") &&
+        viewsSrc.contains("#FFC21C") &&
+        viewsSrc.contains("rotulo central") || viewsSrc.contains("rótulo central"))
+    check("fonte: disco de platina prateado distinto do ouro",
+        viewsSrc.contains("fun drawPlatinumDisc") &&
+        viewsSrc.contains("#DDE5F2") && viewsSrc.contains("#9FB0CC") &&
+        viewsSrc.contains("drawDiscName"))
+    check("fonte: disco cartunista sem quadro, nome embaixo, cores do app",
+        viewsSrc.contains("cartunista") &&
+        viewsSrc.contains("disc_gold") && viewsSrc.contains("disc_platina") &&
+        viewsSrc.contains("estrelinhas cartunistas") &&
+        viewsSrc.contains("DISCO DE OURO") &&
+        viewsSrc.contains("sem quadro/moldura") &&
+        viewsSrc.contains("#1B0B3D"))
+    check("fonte: sem medalha generica nas conquistas",
+        !viewsSrc.contains("medal_gold") && !viewsSrc.contains("medal_platina") &&
+        !mainSrc.contains("platina_frame"))
+    check("fonte: discos em Inicio/Conquistas/prateleira/celebracao/compartilhar",
+        mainSrc.contains("MedalView(this, Net.coverBitmap(this, b.image))") &&
+        mainSrc.contains("TrophyIconView(this@MainActivity, true") &&
+        mainSrc.contains("drawIllustratedDisc(this, c, cx, 410f") &&
+        mainSrc.contains("drawDiscName(c, cx, 790f"))
+    check("artes dos discos da ilustracao aprovada embutidas",
+        listOf("disc_gold", "disc_platina").all {
+            val f = File(artDir, "$it.b64"); f.exists() && f.length() > 10000
+        })
+    check("fonte: disco de ouro com capa do album/arte da banda",
+        mainSrc.contains("album.cover) ?: Net.coverBitmap(this, band.image)") &&
+        viewsSrc.contains("class TrophyIconView"))
 
     println("== $passed passaram, $failed falharam ==")
     if (failed > 0) kotlin.system.exitProcess(1)

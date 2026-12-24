@@ -173,7 +173,7 @@ class LogoView(ctx: Context) : View(ctx) {
         )
         c.drawCircle(cx, cy, r * 1.15f, p)
         p.shader = null
-        val bmp = ArtAssets.get(context, "logo_vinyl") ?: ArtAssets.get(context, "logo")
+        val bmp = ArtAssets.get(context, "logo_option2") ?: ArtAssets.get(context, "logo_vinyl") ?: ArtAssets.get(context, "logo")
         if (bmp != null) {
             // arte larga (vinil + rastros): encaixa inteira sem cortar
             val scale = min(width.toFloat() / bmp.width, height.toFloat() / bmp.height)
@@ -217,8 +217,12 @@ fun drawCup(c: Canvas, cx: Float, cy: Float, r: Float, color: Int, p: Paint) {
 class IconView(ctx: Context, val kind: String, var color: Int) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     override fun onDraw(c: Canvas) {
-        val w = width.toFloat(); val h = height.toFloat()
-        val cx = w / 2; val cy = h / 2; val r = min(w, h) / 2f
+        // respeita o padding: desenho menor dentro do alvo de toque
+        // (engrenagem: 14dp desenhados em 48dp de toque)
+        val w = (width - paddingLeft - paddingRight).toFloat()
+        val h = (height - paddingTop - paddingBottom).toFloat()
+        val cx = paddingLeft + w / 2; val cy = paddingTop + h / 2
+        val r = min(w, h) / 2f
         p.color = color; p.style = Paint.Style.STROKE; p.strokeWidth = r * 0.16f
         p.strokeCap = Paint.Cap.ROUND; p.strokeJoin = Paint.Join.ROUND
         when (kind) {
@@ -437,184 +441,208 @@ class ColumnChartView(
     }
 }
 
-/** Disco de Ouro: vinil dourado com sulcos e brilho. */
-fun drawGoldDisc(c: Canvas, cx: Float, cy: Float, r: Float, p: Paint) {
+/**
+ * Disco de premiação cartunista (ajustes do Bruno, 2026-12-24):
+ * somente o disco, sem quadro/moldura, nome embaixo (DISCO DE OURO /
+ * PLATINA), estilo desenho animado combinando com o restante do
+ * programa (roxo de show, dourado vivo): contorno grosso, cores
+ * chapadas, brilho grande, estrelinhas; arte da ilustração aprovada
+ * (disc_gold/disc_platina) embutida, arte da banda no centro.
+ */
+fun drawAwardDisc(
+    c: Canvas, cx: Float, cy: Float, r: Float,
+    platina: Boolean, art: Bitmap?, p: Paint
+) {
+    // sombra
+    p.style = Paint.Style.FILL; p.shader = null
+    p.color = Color.argb(90, 0, 0, 0)
+    c.drawCircle(cx, cy + r * 0.045f, r, p)
+    // corpo do disco: ouro vivo ou platina prateada
     p.shader = LinearGradient(
         cx - r, cy - r, cx + r, cy + r,
-        intArrayOf(Color.parseColor("#FFE27A"), Color.parseColor("#FFC21C"), Color.parseColor("#B97E00")),
+        if (platina) intArrayOf(
+            Color.parseColor("#FFFFFF"), Color.parseColor("#DDE5F2"),
+            Color.parseColor("#9FB0CC"), Color.parseColor("#E9EFF9")
+        ) else intArrayOf(
+            Color.parseColor("#FFF0A0"), Color.parseColor("#FFC21C"),
+            Color.parseColor("#C98A00"), Color.parseColor("#FFE27A")
+        ),
         null, Shader.TileMode.CLAMP
     )
-    p.style = Paint.Style.FILL
     c.drawCircle(cx, cy, r, p)
     p.shader = null
+    // sulcos do vinil
     p.style = Paint.Style.STROKE
-    for (i in 1..4) {
-        p.color = Color.argb(60, 90, 55, 0); p.strokeWidth = 1.4f
-        c.drawCircle(cx, cy, r * (0.45f + i * 0.12f), p)
+    for (i in 0..7) {
+        val rr = r * (0.46f + i * 0.068f)
+        p.color = if (platina) Color.argb(70, 70, 88, 120)
+                  else Color.argb(65, 100, 60, 0)
+        p.strokeWidth = maxOf(1f, r * 0.008f)
+        c.drawCircle(cx, cy, rr, p)
     }
-    p.style = Paint.Style.FILL; p.color = Color.parseColor("#FFF3C4")
-    c.drawCircle(cx, cy, r * 0.30f, p)
-    p.color = Color.parseColor("#5C3D00")
-    c.drawCircle(cx, cy, r * 0.09f, p)
-    // reflexo
-    p.color = Color.argb(70, 255, 255, 255)
-    c.drawArc(RectF(cx - r * 0.85f, cy - r * 0.85f, cx + r * 0.85f, cy + r * 0.85f), 200f, 55f, true, p)
-}
-
-/** Medalha Platina: coroa prata, louros, arte da banda no centro, fita PLATINA. */
-class MedalView(ctx: Context, val art: Bitmap?) : View(ctx) {
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    override fun onDraw(c: Canvas) {
-        // medalha Platina da imagem do Bruno (2026-12-24): redonda dourada,
-        // coroa no topo, louros dos lados; arte da banda no centro
-        val frame = ArtAssets.get(context, "medal_platina")
-            ?: ArtAssets.get(context, "platina_frame")
-        if (frame != null) {
-            val fw = width.toFloat()
-            val fh = fw * frame.height / frame.width
-            val top = (height - fh) / 2f
-            c.drawBitmap(frame, null, RectF(0f, top, fw, top + fh), p)
-            val cx = fw * 0.493f; val cy = top + fh * 0.50f; val r = fw * 0.315f
-            p.style = Paint.Style.FILL
-            p.shader = LinearGradient(
-                cx - r, cy - r, cx + r, cy + r,
-                intArrayOf(Palette.GOLD_LIGHT, Palette.GOLD, Palette.GOLD_DARK),
-                null, Shader.TileMode.CLAMP
-            )
-            c.drawCircle(cx, cy, r, p)
-            p.shader = null
-            if (art != null) {
-                val save = c.save()
-                val clip = Path().apply { addCircle(cx, cy, r * 0.92f, Path.Direction.CW) }
-                c.clipPath(clip)
-                c.drawBitmap(
-                    art, null,
-                    RectF(cx - r * 0.92f, cy - r * 0.92f, cx + r * 0.92f, cy + r * 0.92f), p
-                )
-                c.restoreToCount(save)
-            } else {
-                drawCup(c, cx, cy, r * 0.55f, Color.parseColor("#5C3D00"), p)
-            }
-            p.style = Paint.Style.STROKE; p.color = Color.parseColor("#D7DEEE")
-            p.strokeWidth = r * 0.035f
-            c.drawCircle(cx, cy, r, p)
-            p.style = Paint.Style.FILL
-            return
-        }
-        drawMedal(c, width / 2f, height * 0.46f, min(width, height) * 0.34f, art, p)
-    }
-}
-
-fun drawMedal(c: Canvas, cx: Float, cy: Float, r: Float, art: Bitmap?, p: Paint) {
-    // louros
+    // borda externa
+    // contorno cartunista grosso, no roxo escuro do programa
+    p.color = Color.parseColor("#1B0B3D")
+    p.strokeWidth = maxOf(2f, r * 0.035f)
+    c.drawCircle(cx, cy, r * 0.985f, p)
+    p.color = if (platina) Color.parseColor("#E9EFF9")
+              else Color.parseColor("#FFE27A")
+    p.strokeWidth = maxOf(1f, r * 0.014f)
+    c.drawCircle(cx, cy, r * 0.945f, p)
+    // estrelinhas cartunistas ao redor do disco
     p.style = Paint.Style.FILL
-    for (side in intArrayOf(-1, 1)) {
-        for (i in 0..6) {
-            val ang = Math.toRadians((130 - i * 16).toDouble()) * side
-            val lx = cx + (sin(ang) * r * 1.22f).toFloat()
-            val ly = cy + (cos(ang) * r * 1.22f).toFloat()
-            p.color = Color.parseColor("#C9D2E8")
-            c.save(); c.translate(lx, ly); c.rotate(side * (30f - i * 10f))
-            c.drawOval(RectF(-r * 0.07f, -r * 0.20f, r * 0.07f, r * 0.20f), p)
-            c.restore()
+    p.color = if (platina) Color.parseColor("#E9EFF9") else Palette.GOLD_LIGHT
+    for ((sx, sy, ss) in listOf(
+        Triple(cx - r * 1.02f, cy - r * 0.72f, r * 0.10f),
+        Triple(cx + r * 1.04f, cy - r * 0.45f, r * 0.13f),
+        Triple(cx + r * 0.92f, cy + r * 0.78f, r * 0.09f)
+    )) {
+        val star = Path().apply {
+            moveTo(sx, sy - ss); quadTo(sx, sy, sx + ss, sy)
+            quadTo(sx, sy, sx, sy + ss); quadTo(sx, sy, sx - ss, sy)
+            quadTo(sx, sy, sx, sy - ss); close()
         }
+        c.drawPath(star, p)
     }
-    // disco prateado
+    // reflexos de luz no disco
+    p.style = Paint.Style.FILL
+    p.color = Color.argb(if (platina) 110 else 80, 255, 255, 255)
+    c.drawArc(RectF(cx - r * 0.92f, cy - r * 0.92f, cx + r * 0.92f, cy + r * 0.92f),
+        195f, 42f, true, p)
+    p.color = Color.argb(45, 255, 255, 255)
+    c.drawArc(RectF(cx - r * 0.92f, cy - r * 0.92f, cx + r * 0.92f, cy + r * 0.92f),
+        15f, 42f, true, p)
+    // rótulo central com a arte da banda
+    val lr = r * 0.40f
     p.shader = LinearGradient(
-        cx - r, cy - r, cx + r, cy + r,
-        intArrayOf(Color.parseColor("#F4F7FF"), Color.parseColor("#C9D2E8"), Color.parseColor("#8E9BB8")),
+        cx - lr, cy - lr, cx + lr, cy + lr,
+        if (platina) intArrayOf(Color.parseColor("#2A3550"), Color.parseColor("#141B2E"))
+        else intArrayOf(Color.parseColor("#FFF3C4"), Color.parseColor("#FFD34D")),
         null, Shader.TileMode.CLAMP
     )
-    c.drawCircle(cx, cy, r, p)
-    p.shader = null
-    p.style = Paint.Style.STROKE; p.color = Color.parseColor("#7C89A8"); p.strokeWidth = r * 0.03f
-    c.drawCircle(cx, cy, r * 0.88f, p)
-    // centro dourado com arte da banda
-    p.style = Paint.Style.FILL
-    p.shader = LinearGradient(
-        cx - r, cy - r, cx + r, cy + r,
-        intArrayOf(Color.parseColor("#FFE27A"), Color.parseColor("#FFC21C"), Color.parseColor("#B97E00")),
-        null, Shader.TileMode.CLAMP
-    )
-    c.drawCircle(cx, cy, r * 0.72f, p)
+    c.drawCircle(cx, cy, lr, p)
     p.shader = null
     if (art != null) {
         val save = c.save()
-        val clip = Path().apply { addCircle(cx, cy, r * 0.60f, Path.Direction.CW) }
+        val clip = Path().apply { addCircle(cx, cy, lr * 0.94f, Path.Direction.CW) }
         c.clipPath(clip)
-        val dst = RectF(cx - r * 0.60f, cy - r * 0.60f, cx + r * 0.60f, cy + r * 0.60f)
-        c.drawBitmap(art, null, dst, p)
+        c.drawBitmap(art, null,
+            RectF(cx - lr * 0.94f, cy - lr * 0.94f, cx + lr * 0.94f, cy + lr * 0.94f), p)
         c.restoreToCount(save)
     } else {
-        drawCup(c, cx, cy, r * 0.42f, Color.parseColor("#5C3D00"), p)
+        // rótulo premium da ilustração aprovada (sem rostinho)
+        p.style = Paint.Style.STROKE
+        p.color = if (platina) Color.argb(160, 90, 110, 150)
+                  else Color.argb(160, 140, 90, 0)
+        p.strokeWidth = maxOf(1.5f, lr * 0.05f)
+        c.drawCircle(cx, cy, lr * 0.78f, p)
     }
-    // coroa prata no topo
-    p.style = Paint.Style.FILL; p.color = Color.parseColor("#E8EEFA")
-    val cw = r * 0.85f; val ch = r * 0.42f; val top = cy - r - ch * 0.55f
-    val crown = Path().apply {
-        moveTo(cx - cw / 2, top + ch)
-        lineTo(cx - cw / 2, top + ch * 0.25f)
-        lineTo(cx - cw * 0.25f, top + ch * 0.6f)
-        lineTo(cx, top)
-        lineTo(cx + cw * 0.25f, top + ch * 0.6f)
-        lineTo(cx + cw / 2, top + ch * 0.25f)
-        lineTo(cx + cw / 2, top + ch)
-        close()
-    }
-    c.drawPath(crown, p)
-    p.color = Palette.GOLD
-    c.drawCircle(cx, top + ch * 0.72f, r * 0.07f, p)
-    // fita PLATINA
-    val fw = r * 1.7f; val fh = r * 0.42f; val fy = cy + r * 0.78f
-    p.shader = LinearGradient(cx - fw / 2, fy, cx + fw / 2, fy + fh, intArrayOf(Color.parseColor("#F4F7FF"), Color.parseColor("#AEB9D4")), null, Shader.TileMode.CLAMP)
-    val ribbon = Path().apply {
-        moveTo(cx - fw / 2, fy); lineTo(cx + fw / 2, fy)
-        lineTo(cx + fw / 2 - r * 0.12f, fy + fh / 2); lineTo(cx + fw / 2, fy + fh)
-        lineTo(cx - fw / 2, fy + fh); lineTo(cx - fw / 2 + r * 0.12f, fy + fh / 2)
-        close()
-    }
-    c.drawPath(ribbon, p)
-    p.shader = null
-    p.color = Color.parseColor("#232A3D")
-    p.textAlign = Paint.Align.CENTER; p.textSize = fh * 0.62f; p.isFakeBoldText = true
-    while (p.measureText("PLATINA") > fw * 0.82f && p.textSize > 8f) p.textSize *= 0.92f
-    c.drawText("PLATINA", cx, fy + fh * 0.72f, p)
-    p.isFakeBoldText = false
+    p.style = Paint.Style.STROKE
+    p.color = if (platina) Color.parseColor("#E9EFF9") else Color.parseColor("#8A5E00")
+    p.strokeWidth = maxOf(1.5f, r * 0.018f)
+    c.drawCircle(cx, cy, lr, p)
+    // furo central do disco
+    p.style = Paint.Style.FILL
+    p.color = Color.parseColor("#12082B")
+    c.drawCircle(cx, cy, r * 0.055f, p)
+    p.style = Paint.Style.STROKE
+    p.color = if (platina) Color.parseColor("#9FB0CC") else Color.parseColor("#FFE27A")
+    p.strokeWidth = maxOf(1f, r * 0.012f)
+    c.drawCircle(cx, cy, r * 0.055f, p)
+    p.style = Paint.Style.FILL
 }
 
-/** Ícone de troféu (Disco de Ouro ou Platina) para listas. */
+/** Disco de Ouro: disco dourado com sulcos e arte da banda. */
+fun drawGoldDisc(c: Canvas, cx: Float, cy: Float, r: Float, p: Paint) =
+    drawAwardDisc(c, cx, cy, r, platina = false, art = null, p = p)
+
+/** Disco de Platina: disco prateado/platinado, distinto do ouro. */
+fun drawPlatinumDisc(
+    c: Canvas, cx: Float, cy: Float, r: Float, art: Bitmap?, p: Paint
+) = drawAwardDisc(c, cx, cy, r, platina = true, art = art, p = p)
+
+/** Nome embaixo do disco, cartunista, nas cores do programa. */
+fun drawDiscName(
+    c: Canvas, cx: Float, baseline: Float, r: Float, platina: Boolean, p: Paint
+) {
+    val label = if (platina) "PLATINA" else "DISCO DE OURO"
+    p.shader = null; p.textAlign = Paint.Align.CENTER
+    p.isFakeBoldText = true; p.textSize = r * 0.34f
+    while (p.measureText(label) > r * 2.05f && p.textSize > 8f) p.textSize *= 0.92f
+    // sombra/contorno roxo escuro, como o restante do visual
+    p.style = Paint.Style.STROKE; p.strokeJoin = Paint.Join.ROUND
+    p.strokeWidth = p.textSize * 0.22f; p.color = Color.parseColor("#1B0B3D")
+    c.drawText(label, cx, baseline, p)
+    p.style = Paint.Style.FILL
+    p.shader = LinearGradient(cx, baseline - p.textSize, cx, baseline,
+        if (platina) intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#AEB9D4"))
+        else intArrayOf(Color.parseColor("#FFE27A"), Palette.GOLD),
+        null, Shader.TileMode.CLAMP)
+    c.drawText(label, cx, baseline, p)
+    p.shader = null; p.isFakeBoldText = false
+}
+
+/** Nome PLATINA sob o disco (sem faixa/quadro). */
+fun drawPlatinaRibbon(c: Canvas, cx: Float, top: Float, r: Float, p: Paint) =
+    drawDiscName(c, cx, top + r * 0.34f, r, platina = true, p = p)
+
+/** Disco da ilustração aprovada (recorte embutido) + arte no centro. */
+fun drawIllustratedDisc(
+    ctx: Context, c: Canvas, cx: Float, cy: Float, r: Float,
+    platina: Boolean, art: Bitmap?, p: Paint
+): Boolean {
+    val bmp = ArtAssets.get(ctx, if (platina) "disc_platina" else "disc_gold")
+        ?: return false
+    p.style = Paint.Style.FILL; p.shader = null
+    c.drawBitmap(bmp, null, RectF(cx - r, cy - r, cx + r, cy + r), p)
+    if (art != null) {
+        val lr = r * 0.36f
+        val save = c.save()
+        val clip = Path().apply { addCircle(cx, cy, lr, Path.Direction.CW) }
+        c.clipPath(clip)
+        c.drawBitmap(art, null, RectF(cx - lr, cy - lr, cx + lr, cy + lr), p)
+        c.restoreToCount(save)
+        p.style = Paint.Style.STROKE
+        p.color = if (platina) Color.parseColor("#E9EFF9") else Color.parseColor("#FFE27A")
+        p.strokeWidth = maxOf(1.5f, r * 0.02f)
+        c.drawCircle(cx, cy, lr, p)
+        p.style = Paint.Style.FILL; p.color = Color.parseColor("#12082B")
+        c.drawCircle(cx, cy, r * 0.05f, p)
+    }
+    return true
+}
+
+/** Disco de Platina grande (Início, Conquistas, celebração). */
+class MedalView(ctx: Context, val art: Bitmap?) : View(ctx) {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    override fun onDraw(c: Canvas) {
+        val cx = width / 2f
+        val r = min(width * 0.44f, height * 0.38f)
+        val cy = height * 0.42f
+        if (!drawIllustratedDisc(context, c, cx, cy, r, true, art, p))
+            drawPlatinumDisc(c, cx, cy, r, art, p)
+        drawPlatinaRibbon(c, cx, cy + r * 0.82f, r, p)
+    }
+}
+
+/** Compatibilidade: disco de platina com faixa (compartilhar). */
+fun drawMedal(c: Canvas, cx: Float, cy: Float, r: Float, art: Bitmap?, p: Paint) {
+    drawPlatinumDisc(c, cx, cy, r, art, p)
+    drawPlatinaRibbon(c, cx, cy + r * 0.82f, r, p)
+}
+
+/** Ícone de conquista: disco de ouro ou disco de platina. */
 class TrophyIconView(ctx: Context, val platina: Boolean, val art: Bitmap? = null) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     override fun onDraw(c: Canvas) {
-        val cx = width / 2f; val cy = height / 2f
-        if (platina) {
-            // miniatura da medalha Platina da imagem do Bruno
-            val frame = ArtAssets.get(context, "medal_platina")
-                ?: ArtAssets.get(context, "platina_frame")
-            if (frame != null) {
-                val fw = width.toFloat(); val fh = fw * frame.height / frame.width
-                c.drawBitmap(frame, null, RectF(0f, cy - fh / 2, fw, cy + fh / 2), p)
-                if (art != null) {
-                    val r = fw * 0.29f; val ay = cy
-                    val save = c.save()
-                    val clip = Path().apply { addCircle(cx, ay, r, Path.Direction.CW) }
-                    c.clipPath(clip)
-                    c.drawBitmap(art, null, RectF(cx - r, ay - r, cx + r, ay + r), p)
-                    c.restoreToCount(save)
-                }
-            } else drawMedal(c, cx, cy - height * 0.06f, min(width, height) * 0.30f, art, p)
-        } else {
-            val medal = ArtAssets.get(context, "medal_gold")
-            if (medal != null && art == null) {
-                val save = c.save()
-                val clip = Path().apply {
-                    addCircle(cx, cy, min(width, height) * 0.48f, Path.Direction.CW)
-                }
-                c.clipPath(clip)
-                c.drawBitmap(medal, null, RectF(0f, 0f, width.toFloat(), height.toFloat()), p)
-                c.restoreToCount(save)
-            } else drawGoldDisc(c, cx, cy, min(width, height) * 0.44f, p)
-        }
+        val cx = width / 2f
+        // nome embaixo quando há tamanho para ler; ícone pequeno, só o disco
+        val showName = height >= 60 * resources.displayMetrics.density
+        val r = min(width, height) * if (showName) 0.38f else 0.46f
+        val cy = if (showName) height * 0.42f else height / 2f
+        if (!drawIllustratedDisc(context, c, cx, cy, r, platina, art, p))
+            drawAwardDisc(c, cx, cy, r, platina, art, p)
+        if (showName) drawDiscName(c, cx, cy + r * 1.42f, r, platina, p)
     }
 }
 

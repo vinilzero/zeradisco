@@ -249,7 +249,7 @@ object MainLayout {
     const val MENU_OUTER_DP = 92      // 6 topo + barra 72 + 14 baixo
     const val MENU_INDICATOR_DP = 56  // pílula: barra menos padding 8+8
     const val GEAR_TOUCH_DP = 48      // alvo de toque continua 48dp
-    const val GEAR_DRAW_DP = 16       // desenho discreto, como no Muse
+    const val GEAR_DRAW_DP = 14       // desenho discreto, como no Muse
     const val MENU_ITEMS = 4
 
     /** Altura que sobra para o conteúdo (pager) numa tela de [screenDp]. */
@@ -286,7 +286,7 @@ object VisualDesign {
     const val SECTION_SP = 19
     /** Engrenagem discreta: desenho bem menor que o alvo de toque. */
     fun gearIsDiscreet(): Boolean =
-        MainLayout.GEAR_DRAW_DP <= 16 && MainLayout.GEAR_TOUCH_DP == 48 &&
+        MainLayout.GEAR_DRAW_DP <= 14 && MainLayout.GEAR_TOUCH_DP == 48 &&
             MainLayout.GEAR_DRAW_DP * 3 <= MainLayout.GEAR_TOUCH_DP
     /** Padding que centra o desenho da engrenagem no alvo de 48dp. */
     fun gearPaddingDp(): Int = (MainLayout.GEAR_TOUCH_DP - MainLayout.GEAR_DRAW_DP) / 2
