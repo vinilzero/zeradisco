@@ -43,7 +43,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * ZeraDisco 2.1.1 — reescrito do zero em Kotlin.
+ * ZeraDisco 2.1.2 — reescrito do zero em Kotlin.
  * Registro nasce vazio: o usuário adiciona/seleciona os artistas manualmente.
  * Menu inferior fixo: Início | Bandas | Conquistas | Perfil.
  * Topo: só logo/nome + engrenagem. Descobertas é seção do Início.
@@ -93,7 +93,7 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        const val VERSION = "2.1.1"
+        const val VERSION = "2.1.2"
         const val REQ_EXPORT = 41
         const val REQ_IMPORT = 42
     }
@@ -305,7 +305,7 @@ class MainActivity : Activity() {
         })
         addView(IconView(this@MainActivity, "gear", Palette.MUTED).apply {
             // alvo de toque de 48dp, desenho de 20dp (proporcional ao logo)
-            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+            layoutParams = LinearLayout.LayoutParams(dp(MainLayout.GEAR_TOUCH_DP), dp(MainLayout.GEAR_TOUCH_DP))
             setPadding(dp(14), dp(14), dp(14), dp(14))
             contentDescription = "Configurações"
             foreground = ripple()
@@ -314,9 +314,15 @@ class MainActivity : Activity() {
     }
 
     private fun bottomMenu(): View {
+        // ALTURAS EXPLÍCITAS E LIMITADAS (MainLayout): sem isso, filho com
+        // MATCH_PARENT dentro de pai sem altura fixa estica o menu pela
+        // tela inteira (regressão v2.1.1) e o conteúdo some.
         val outer = FrameLayout(this).apply {
             setBackgroundColor(Palette.BG)
             setPadding(dp(14), dp(6), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(MainLayout.MENU_OUTER_DP)
+            )
         }
         val bar = FrameLayout(this).apply {
             background = roundedBg(Palette.CARD, 26, Palette.BORDER)
@@ -328,7 +334,9 @@ class MainActivity : Activity() {
         val indicator = View(this).apply {
             background = roundedBg(Color.parseColor("#2A1A05"), 20)
             visibility = if (screen == 0) View.VISIBLE else View.INVISIBLE
-            layoutParams = FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT)
+            layoutParams = FrameLayout.LayoutParams(
+                0, dp(MainLayout.MENU_INDICATOR_DP), Gravity.CENTER_VERTICAL or Gravity.START
+            )
         }
         menuIndicator = indicator
         bar.addView(indicator)
@@ -343,7 +351,7 @@ class MainActivity : Activity() {
             val cell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
                 setPadding(0, dp(6), 0, dp(6))
                 contentDescription = label
                 foreground = ripple()
@@ -370,13 +378,15 @@ class MainActivity : Activity() {
             row.addView(cell)
         }
         bar.addView(row, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
         // posição inicial do indicador assim que a barra tem largura
         bar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             updateMenuIndicator(mainTab.toFloat())
         }
-        outer.addView(bar)
+        outer.addView(bar, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(MainLayout.MENU_BAR_DP), Gravity.BOTTOM
+        ))
         return outer
     }
 
@@ -409,11 +419,15 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Palette.BG)
         }
-        root.addView(header())
+        root.addView(header(), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(MainLayout.HEADER_DP)
+        ))
         root.addView(content, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ))
-        root.addView(bottomMenu())
+        root.addView(bottomMenu(), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(MainLayout.MENU_OUTER_DP)
+        ))
         setContentView(root)
         if (mainPager != null) {
             mainPager.onPageScrolled = { position -> updateMenuIndicator(position) }
@@ -2103,11 +2117,15 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setBackgroundColor(Palette.BG)
         }
-        root.addView(header())
+        root.addView(header(), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(MainLayout.HEADER_DP)
+        ))
         root.addView(overlay, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ))
-        root.addView(bottomMenu())
+        root.addView(bottomMenu(), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(MainLayout.MENU_OUTER_DP)
+        ))
         setContentView(root)
         close.contentDescription = "Fechar celebração"
         close.setOnClickListener { closeCelebration() }

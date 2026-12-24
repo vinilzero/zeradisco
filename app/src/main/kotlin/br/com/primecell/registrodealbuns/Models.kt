@@ -199,6 +199,32 @@ fun coverFeedbackAction(changed: Int, missingAfter: Int, failed: Boolean): Strin
     else -> "none-missing"
 }
 
+/**
+ * Estrutura da tela principal (alturas em dp, testáveis sem Android).
+ * Regressão v2.1.1: indicador do menu com MATCH_PARENT dentro de
+ * contêineres sem altura fixa esticou o menu inferior pela tela inteira
+ * e empurrou o conteúdo para fora. Toda altura aqui é LIMITADA e a
+ * tela principal usa exatamente estes valores — menu sempre embaixo,
+ * conteúdo sempre visível entre cabeçalho e menu.
+ */
+object MainLayout {
+    const val HEADER_DP = 68          // padding 12 + alvo 48 + padding 8
+    const val MENU_BAR_DP = 68        // barra flutuante (ícone+nome)
+    const val MENU_OUTER_DP = 88      // 6 topo + barra 68 + 14 baixo
+    const val MENU_INDICATOR_DP = 52  // pílula: barra menos padding 8+8
+    const val GEAR_TOUCH_DP = 48
+    const val GEAR_DRAW_DP = 20
+    const val MENU_ITEMS = 4
+
+    /** Altura que sobra para o conteúdo (pager) numa tela de [screenDp]. */
+    fun contentHeightDp(screenDp: Int): Int =
+        maxOf(0, screenDp - HEADER_DP - MENU_OUTER_DP)
+
+    /** Menu cabe sem comer a tela: ocupa no máximo 1/5 da altura. */
+    fun menuFitsScreen(screenDp: Int): Boolean =
+        screenDp > 0 && MENU_OUTER_DP * 5 <= screenDp && contentHeightDp(screenDp) > screenDp / 2
+}
+
 /** Nome de arquivo de compartilhamento seguro (sem separador nem ".."). */
 fun shareFileNameValid(name: String): Boolean =
     name.isNotEmpty() && name.length <= 128 &&

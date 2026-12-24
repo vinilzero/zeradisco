@@ -296,6 +296,178 @@ fun main(args: Array<String>) {
     check("capas: não achou oferece retry", coverFeedbackAction(0, 5, false) == "retry-dialog")
     check("capas: fonte falhou oferece retry", coverFeedbackAction(0, 5, true) == "retry-dialog")
 
+
+    // ===== BATERIA COMPLETA v2.1.2: todas as telas/funções simuláveis =====
+
+    // ---- layout estrutural (regressão v2.1.1: menu gigante no topo) ----
+    check("layout menu altura limitada", MainLayout.MENU_OUTER_DP == 88 && MainLayout.MENU_BAR_DP == 68)
+    check("layout indicador menor que barra", MainLayout.MENU_INDICATOR_DP < MainLayout.MENU_BAR_DP)
+    check("layout conteúdo visível 800dp", MainLayout.contentHeightDp(800) == 800 - 68 - 88)
+    check("layout menu cabe 640dp", MainLayout.menuFitsScreen(640))
+    check("layout menu cabe 800dp", MainLayout.menuFitsScreen(800))
+    check("layout 4 itens de menu", MainLayout.MENU_ITEMS == 4)
+    check("layout engrenagem alvo 48 desenho 20",
+        MainLayout.GEAR_TOUCH_DP == 48 && MainLayout.GEAR_DRAW_DP == 20)
+    // estrutura no código-fonte: alturas explícitas, ordem topo->conteúdo->menu
+    val rootDir = fixtures.absoluteFile.parentFile.parentFile
+    val mainSrc = File(rootDir, "app/src/main/kotlin/br/com/primecell/registrodealbuns/MainActivity.kt").readText()
+    val viewsSrc = File(rootDir, "app/src/main/kotlin/br/com/primecell/registrodealbuns/Views.kt").readText()
+    check("fonte: indicador sem MATCH_PARENT de altura",
+        !mainSrc.contains("FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT)"))
+    check("fonte: menu com altura MainLayout", mainSrc.contains("dp(MainLayout.MENU_OUTER_DP)"))
+    check("fonte: barra com altura MainLayout", mainSrc.contains("dp(MainLayout.MENU_BAR_DP)"))
+    check("fonte: indicador com altura MainLayout", mainSrc.contains("dp(MainLayout.MENU_INDICATOR_DP)"))
+    val setPageSrc = mainSrc.substringAfter("private fun setPage").substringBefore("private fun toast")
+    check("fonte: ordem cabeçalho, conteúdo peso 1, menu embaixo",
+        setPageSrc.indexOf("header()") in 0 until setPageSrc.indexOf("content,") &&
+        setPageSrc.indexOf("content,") < setPageSrc.indexOf("bottomMenu()") &&
+        setPageSrc.contains("0, 1f"))
+    check("fonte: pager com as 4 abas", mainSrc.contains("buildHomePage()") &&
+        mainSrc.contains("buildBandsPage()") && mainSrc.contains("buildTrophiesPage()") &&
+        mainSrc.contains("buildProfilePage()"))
+    check("fonte: engrenagem abre configurações", mainSrc.contains("showSettings()") &&
+        mainSrc.contains("contentDescription = \"Configurações\""))
+    check("fonte: menu itens centralizados", mainSrc.contains("Gravity.CENTER_HORIZONTAL"))
+    check("fonte: deslize só horizontal no pager", viewsSrc.contains("pagerIsHorizontalDrag"))
+    check("fonte: prateleira expande no lugar (visibilidade)",
+        mainSrc.contains("View.VISIBLE") && mainSrc.contains("View.GONE"))
+
+    // ---- Início: totais, anel, continue, próximo troféu (lógica) ----
+    val home = Store(Context()); home.started = true
+    val hb = Band("Casa"); val ha = Album("Disco", 2001)
+    ha.tracks.addAll((1..10).map { Track("F$it", heard = it <= 5) }); hb.albums.add(ha)
+    home.bands.add(hb)
+    check("início totais 5/10 50%", hb.heardTracks == 5 && hb.totalTracks == 10 && hb.pct == 50)
+    check("início próxima faixa é a 6", ha.tracks.first { !it.heard }.title == "F6")
+    check("início sem troféu ainda", hb.goldCount == 0 && !hb.earned)
+
+    // ---- Bandas: adicionar manual, conquistas resumidas ----
+    val addStore = Store(Context()); addStore.started = true
+    val newBand = Band("Nova", itunesId = 42)
+    val na = Album("Estreia", 2020); na.tracks.addAll(listOf(Track("A", heard = true), Track("B", heard = true)))
+    na.trophyAt = "2026-12-24"; newBand.albums.add(na); addStore.bands.add(newBand)
+    check("bandas resumo ouro+platina pendente", newBand.goldCount == 1 && na.earned)
+    check("bandas pct 100 sem platina sem data", newBand.pct == 100 && !newBand.earned)
+    newBand.trophyAt = "2026-12-24"
+    check("bandas platina com data", newBand.earned)
+
+    // ---- Álbum/faixas: marcar, desmarcar manual, celebração ----
+    val alb2 = Album("Celebra", 2022)
+    alb2.tracks.addAll(listOf(Track("Um", heard = true), Track("Dois")))
+    check("álbum incompleto sem celebração", !alb2.complete && !alb2.earned)
+    alb2.tracks[1].heard = true; alb2.trophyAt = todayIso()
+    check("álbum completo celebra Disco de Ouro", alb2.complete && alb2.earned)
+    alb2.tracks[1].heard = false; alb2.tracks[1].manualOff = true
+    check("desmarcar desfaz completo", !alb2.complete && alb2.heardCount == 1)
+    check("data iso p/ BR", isoToBr("2026-12-24") == "24/12/2026" && isoToBr(null) == "")
+
+    // ---- Conquistas: prateleira por banda (dados) ----
+    val shelf = listOf(hb, newBand)
+    check("prateleira uma linha por banda", shelf.size == 2 && shelf[1].goldCount == 1)
+    check("prateleira álbuns da banda", shelf[0].albums.size == 1 && shelf[0].albums[0].pct == 50)
+
+    // ---- Perfil: estatísticas só, sem troféu ----
+    val profStats = Sync.buildStats(
+        listOf(Listen("Angra", "Paradise", "Fireworks", 10, 300000),
+               Listen("Angra", "Paradise", "Fireworks", 11, 300000),
+               Listen("Gojira", "Ocean", "From Mars to Sirius", 12, 400000)),
+        3, "librefm", "alguem") { "Metal" }
+    check("perfil top banda/música", profStats.optString("topArtist") == "Angra" &&
+        profStats.optString("topTrackTitle") == "Paradise")
+    check("perfil fonte+dono", profStats.optString("source") == "librefm" &&
+        profStats.optString("user") == "alguem")
+
+    // ---- Configurações: fonte, usuário, onde ouvir, auto-sync ----
+    val cfg = Store(Context())
+    check("config padrão ListenBrainz sem usuário", cfg.syncSource == "listenbrainz" && !cfg.syncConfigured())
+    cfg.lbUser = " alguem "
+    check("config ListenBrainz configurado", cfg.syncConfigured() && cfg.currentUser() == "alguem")
+    cfg.syncSource = "librefm"
+    check("config Libre sem usuário não sincroniza", !cfg.syncConfigured())
+    cfg.libreUser = "outro"
+    check("config Libre configurado", cfg.syncConfigured() && cfg.currentUser() == "outro")
+    check("config onde ouvir padrão ArchiveTune", cfg.streamingService == "archivetune")
+    val cfgBad = Store(Context())
+    cfgBad.apply(JSONObject("""{"bands":[],"syncSource":"lastfm","streamingService":"x"}"""))
+    check("config fonte/serviço inválidos caem no padrão",
+        cfgBad.syncSource == "listenbrainz" && cfgBad.streamingService == "archivetune")
+
+    // ---- Backup: registro 126/278 preservado no roundtrip ----
+    val big = Store(Context()); big.started = true
+    var heardLeft = 126
+    val albumCounts = listOf(10,10,10,10,10,10,10,10,11,11, 12,12,12,12,12,12,12,12, 12,12,12,11,11,11,11)
+    check("dataset 25 álbuns", albumCounts.size == 25)
+    val bandNames = listOf("Banda Um", "Banda Dois", "Banda Três")
+    var albIdx = 0
+    for ((bi, bn) in bandNames.withIndex()) {
+        val b = Band(bn, itunesId = (bi + 1).toLong())
+        val nAlb = listOf(10, 8, 7)[bi]
+        for (j in 0 until nAlb) {
+            val a = Album("Álbum ${albIdx + 1}", 1990 + albIdx)
+            repeat(albumCounts[albIdx]) { t ->
+                val h = heardLeft > 0; if (h) heardLeft--
+                a.tracks.add(Track("Faixa ${t + 1}", heard = h))
+            }
+            if (a.complete) a.trophyAt = "2026-12-23"
+            b.albums.add(a); albIdx++
+        }
+        big.bands.add(b)
+    }
+    val bigTotal = big.bands.sumOf { it.totalTracks }
+    val bigHeard = big.bands.sumOf { it.heardTracks }
+    check("dataset 278 faixas 126 ouvidas", bigTotal == 278 && bigHeard == 126)
+    val bigCopy = Store(Context()); bigCopy.apply(JSONObject(big.toJson().toString()))
+    check("backup preserva 126/278", bigCopy.bands.size == 3 &&
+        bigCopy.bands.sumOf { it.totalTracks } == 278 &&
+        bigCopy.bands.sumOf { it.heardTracks } == 126)
+    check("backup preserva troféus", bigCopy.bands.sumOf { it.goldCount } ==
+        big.bands.sumOf { it.goldCount } && bigCopy.bands.sumOf { it.goldCount } > 0)
+    // exportar não apaga; importar inválido não apaga
+    val before = big.bands.size
+    try { big.apply(JSONObject("{}")) } catch (e: Exception) { }
+    check("importar inválido preserva registro", big.bands.size == before &&
+        big.bands.sumOf { it.heardTracks } == 126)
+
+    // ---- Atualizar capas: feedback em todos os casos ----
+    check("capas todos os feedbacks", listOf(
+        coverFeedbackAction(5,0,false), coverFeedbackAction(5,2,false),
+        coverFeedbackAction(0,0,false), coverFeedbackAction(0,2,true)
+    ) == listOf("updated-all","updated-partial","none-missing","retry-dialog"))
+    check("fonte: botão capas com progresso e retry",
+        mainSrc.contains("Buscando capas") && mainSrc.contains("Tentar de novo"))
+
+    // ---- Sincronização: as duas fontes, nunca desmarca ----
+    val syncStore = Store(Context())
+    val sb = Band("SyncBand"); val sa = Album("SyncAlb", 2000)
+    sa.tracks.addAll(listOf(Track("Ja Ouvida", heard = true), Track("Nova Faixa")))
+    sb.albums.add(sa); syncStore.bands.add(sb)
+    Sync.applyListens(syncStore, listOf(Listen("SyncBand", "Nova Faixa", "SyncAlb", 999)))
+    check("sync marca nova e mantém antiga", sa.tracks.all { it.heard })
+    Sync.applyListens(syncStore, emptyList())
+    check("sync vazia nunca desmarca", sa.tracks.all { it.heard })
+
+    // ---- Descobertas: adicionar/ignorar (dados) ----
+    val disc = Store(Context())
+    Sync.applyListens(disc, (1..6).map { Listen("Descoberta", "Song $it", "", 500L + it) })
+    check("descobertas 6 distintas aparece", disc.detected.size == 1 && disc.detected[0].count == 6)
+    check("descobertas não entra sozinha", disc.bands.isEmpty())
+    disc.ignoredArtists.add(normKey("Descoberta"))
+    Sync.applyListens(disc, (1..6).map { Listen("Descoberta", "Song $it", "", 600L + it) })
+    check("descobertas ignorada não volta", disc.detected.isEmpty() && disc.bands.isEmpty())
+
+    // ---- Play e compartilhar (estrutura) ----
+    check("fonte: play ArchiveTune/YouTube/Spotify", mainSrc.contains("archivetune") &&
+        mainSrc.contains("ytmusic") && mainSrc.contains("spotify"))
+    check("compartilhar nome seguro AC/DC", shareFileNameValid("conquista-${slug("AC/DC")}.png"))
+    check("fonte: compartilhar só imagem", mainSrc.contains("shareAchievement"))
+
+    // ---- Adicionar banda: busca funde, discografia dedupe (extra) ----
+    check("busca vazia funde vazia", Import.mergeHits(emptyList()).isEmpty())
+    check("dedupe vazio", Import.dedupeAlbums(emptyList()).isEmpty())
+    check("edição nenhuma", Import.chooseRelease(emptyList()) == null)
+    check("não-estúdio single", isNonStudio("Song - Single"))
+    check("estúdio nome comum", !isNonStudio("Cycles of Pain"))
+
     println("== $passed passaram, $failed falharam ==")
     if (failed > 0) kotlin.system.exitProcess(1)
 }
