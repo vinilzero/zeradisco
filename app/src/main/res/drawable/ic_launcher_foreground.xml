@@ -1,36 +1,47 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Logo ZeraDisco: disco de vinil com troféu dourado no centro. -->
+<!-- Logo 1 aprovado: vinil preto com sulcos e troféu dourado no centro.
+     Desenhado dentro da zona segura do ícone adaptativo (108dp). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- halo dourado -->
+    <path android:fillColor="#33FFC21C"
+        android:pathData="M54,10 a44,44 0 1,0 0.01,0 Z" />
     <!-- vinil -->
-    <path
-        android:fillColor="#111116"
+    <path android:fillColor="#0B0B14"
         android:pathData="M54,14 a40,40 0 1,0 0.01,0 Z" />
-    <path
-        android:strokeColor="#2E2E38"
-        android:strokeWidth="2"
+    <path android:strokeColor="#FFC21C" android:strokeWidth="1.6"
         android:fillColor="#00000000"
-        android:pathData="M54,22 a32,32 0 1,0 0.01,0 Z" />
-    <path
-        android:strokeColor="#2E2E38"
-        android:strokeWidth="2"
+        android:pathData="M54,14 a40,40 0 1,0 0.01,0 Z" />
+    <!-- sulcos -->
+    <path android:strokeColor="#3A3A4A" android:strokeWidth="1.4"
         android:fillColor="#00000000"
-        android:pathData="M54,30 a24,24 0 1,0 0.01,0 Z" />
+        android:pathData="M54,20 a34,34 0 1,0 0.01,0 Z" />
+    <path android:strokeColor="#2E2E3E" android:strokeWidth="1.4"
+        android:fillColor="#00000000"
+        android:pathData="M54,26 a28,28 0 1,0 0.01,0 Z" />
+    <path android:strokeColor="#3A3A4A" android:strokeWidth="1.2"
+        android:fillColor="#00000000"
+        android:pathData="M54,32 a22,22 0 1,0 0.01,0 Z" />
+    <!-- reflexo -->
+    <path android:fillColor="#26FFFFFF"
+        android:pathData="M28,30 a34,34 0 0,1 18,-12 l4,7 a27,27 0 0,0 -14,10 Z" />
     <!-- centro dourado -->
-    <path
-        android:fillColor="#F2C14E"
+    <path android:fillColor="#FFC21C"
+        android:pathData="M54,38 a16,16 0 1,0 0.01,0 Z" />
+    <path android:strokeColor="#FFE27A" android:strokeWidth="1.4"
+        android:fillColor="#00000000"
         android:pathData="M54,38 a16,16 0 1,0 0.01,0 Z" />
     <!-- troféu -->
-    <path
-        android:fillColor="#141005"
-        android:pathData="M46,44 h16 v3 c0,5 -3.5,8 -8,8 c-4.5,0 -8,-3 -8,-8 Z" />
-    <path
-        android:fillColor="#141005"
-        android:pathData="M52,55 h4 v4 h-4 Z" />
-    <path
-        android:fillColor="#141005"
-        android:pathData="M47,59 h14 v3 h-14 Z" />
+    <path android:fillColor="#3D2800"
+        android:pathData="M46,43 h16 v3 c0,5 -3.5,8.5 -8,8.5 c-4.5,0 -8,-3.5 -8,-8.5 Z" />
+    <path android:strokeColor="#3D2800" android:strokeWidth="2.2"
+        android:fillColor="#00000000"
+        android:pathData="M46,45 a5,5 0 1,0 2,9 M62,45 a5,5 0 1,1 -2,9" />
+    <path android:fillColor="#3D2800"
+        android:pathData="M52,54.5 h4 v4 h-4 Z" />
+    <path android:fillColor="#3D2800"
+        android:pathData="M47,58.5 h14 v3 h-14 Z" />
 </vector>

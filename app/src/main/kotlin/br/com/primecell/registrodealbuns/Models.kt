@@ -244,12 +244,12 @@ fun coverFeedbackAction(changed: Int, missingAfter: Int, failed: Boolean): Strin
  * conteúdo sempre visível entre cabeçalho e menu.
  */
 object MainLayout {
-    const val HEADER_DP = 68          // padding 12 + alvo 48 + padding 8
-    const val MENU_BAR_DP = 68        // barra flutuante (ícone+nome)
-    const val MENU_OUTER_DP = 88      // 6 topo + barra 68 + 14 baixo
-    const val MENU_INDICATOR_DP = 52  // pílula: barra menos padding 8+8
-    const val GEAR_TOUCH_DP = 48
-    const val GEAR_DRAW_DP = 20
+    const val HEADER_DP = 80          // logo 52 + título/subtítulo, respiro
+    const val MENU_BAR_DP = 72        // barra flutuante (ícone+nome)
+    const val MENU_OUTER_DP = 92      // 6 topo + barra 72 + 14 baixo
+    const val MENU_INDICATOR_DP = 56  // pílula: barra menos padding 8+8
+    const val GEAR_TOUCH_DP = 48      // alvo de toque continua 48dp
+    const val GEAR_DRAW_DP = 16       // desenho discreto, como no Muse
     const val MENU_ITEMS = 4
 
     /** Altura que sobra para o conteúdo (pager) numa tela de [screenDp]. */
@@ -266,3 +266,94 @@ fun shareFileNameValid(name: String): Boolean =
     name.isNotEmpty() && name.length <= 128 &&
         !name.contains('/') && !name.contains('\\') && !name.contains("..") &&
         name.none { it.code < 32 }
+
+
+/**
+ * Acabamento visual igual ao Muse/referências (v2.2.0): valores puros e
+ * testáveis do design — cards bem arredondados, dourado vivo, menu
+ * flutuante, engrenagem discreta e logo em destaque no cabeçalho.
+ */
+object VisualDesign {
+    const val CARD_RADIUS_DP = 20
+    const val BUTTON_RADIUS_DP = 16
+    const val MENU_RADIUS_DP = 28
+    const val LOGO_HEADER_DP = 52
+    const val RING_DP = 112
+    const val MEDAL_HOME_DP = 104
+    const val MEDAL_TROPHIES_WIDTH_DP = 300
+    const val TITLE_SP = 24
+    const val SECTION_SP = 19
+    /** Engrenagem discreta: desenho bem menor que o alvo de toque. */
+    fun gearIsDiscreet(): Boolean =
+        MainLayout.GEAR_DRAW_DP <= 16 && MainLayout.GEAR_TOUCH_DP == 48 &&
+            MainLayout.GEAR_DRAW_DP * 3 <= MainLayout.GEAR_TOUCH_DP
+    /** Padding que centra o desenho da engrenagem no alvo de 48dp. */
+    fun gearPaddingDp(): Int = (MainLayout.GEAR_TOUCH_DP - MainLayout.GEAR_DRAW_DP) / 2
+}
+
+/**
+ * Subgênero específico a partir das tags das fontes (MusicBrainz etc.),
+ * em pt-BR: "progressive rock" -> "Rock progressivo", "psychedelic rock"
+ * -> "Rock psicodélico", "heavy metal" -> "Metal" etc. Sem tag específica,
+ * devolve o gênero amplo como veio — nunca inventa subgênero.
+ */
+object Subgenre {
+    private val specific = listOf(
+        "progressive metal" to "Metal progressivo",
+        "progressive rock" to "Rock progressivo",
+        "psychedelic rock" to "Rock psicodélico",
+        "psychedelic" to "Rock psicodélico",
+        "death metal" to "Death metal",
+        "black metal" to "Black metal",
+        "thrash metal" to "Thrash metal",
+        "power metal" to "Power metal",
+        "doom metal" to "Doom metal",
+        "symphonic metal" to "Metal sinfônico",
+        "folk metal" to "Folk metal",
+        "nu metal" to "Nu metal",
+        "metalcore" to "Metalcore",
+        "deathcore" to "Deathcore",
+        "heavy metal" to "Metal",
+        "hard rock" to "Hard rock",
+        "punk rock" to "Punk rock",
+        "post punk" to "Pós-punk",
+        "alternative rock" to "Rock alternativo",
+        "indie rock" to "Rock indie",
+        "classic rock" to "Rock clássico",
+        "blues rock" to "Blues rock",
+        "folk rock" to "Folk rock",
+        "jazz fusion" to "Jazz fusion",
+        "bossa nova" to "Bossa nova",
+        "mpb" to "MPB",
+        "samba" to "Samba",
+        "sertanejo" to "Sertanejo",
+        "forro" to "Forró",
+        "electronic" to "Eletrônica",
+        "hip hop" to "Hip hop",
+        "metal" to "Metal",
+        "jazz" to "Jazz",
+        "blues" to "Blues",
+        "folk" to "Folk",
+        "punk" to "Punk",
+        "rock" to "Rock"
+    )
+
+    /** A tag é específica (mais que o gênero amplo)? */
+    fun isSpecific(label: String): Boolean =
+        label.isNotEmpty() && label !in listOf("Rock", "Metal", "Jazz", "Blues", "Folk", "Punk")
+
+    fun pick(tags: List<String>, broad: String?): String? {
+        val keys = tags.map { normKey(it) }
+        // tag específica vence, na ordem de especificidade da tabela
+        for ((tag, label) in specific) {
+            if (isSpecific(label) && keys.any { it == tag || it.contains(tag) }) return label
+        }
+        for ((tag, label) in specific) {
+            if (keys.any { it == tag }) return label
+        }
+        val b = broad?.trim().orEmpty()
+        if (b.isEmpty()) return null
+        val bk = normKey(b)
+        return specific.firstOrNull { it.first == bk }?.second ?: b
+    }
+}

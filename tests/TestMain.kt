@@ -300,14 +300,14 @@ fun main(args: Array<String>) {
     // ===== BATERIA COMPLETA v2.1.2: todas as telas/funções simuláveis =====
 
     // ---- layout estrutural (regressão v2.1.1: menu gigante no topo) ----
-    check("layout menu altura limitada", MainLayout.MENU_OUTER_DP == 88 && MainLayout.MENU_BAR_DP == 68)
+    check("layout menu altura limitada", MainLayout.MENU_OUTER_DP == 92 && MainLayout.MENU_BAR_DP == 72)
     check("layout indicador menor que barra", MainLayout.MENU_INDICATOR_DP < MainLayout.MENU_BAR_DP)
-    check("layout conteúdo visível 800dp", MainLayout.contentHeightDp(800) == 800 - 68 - 88)
+    check("layout conteúdo visível 800dp", MainLayout.contentHeightDp(800) == 800 - 80 - 92)
     check("layout menu cabe 640dp", MainLayout.menuFitsScreen(640))
     check("layout menu cabe 800dp", MainLayout.menuFitsScreen(800))
     check("layout 4 itens de menu", MainLayout.MENU_ITEMS == 4)
-    check("layout engrenagem alvo 48 desenho 20",
-        MainLayout.GEAR_TOUCH_DP == 48 && MainLayout.GEAR_DRAW_DP == 20)
+    check("layout engrenagem alvo 48 desenho discreto 16",
+        MainLayout.GEAR_TOUCH_DP == 48 && MainLayout.GEAR_DRAW_DP == 16)
     // estrutura no código-fonte: alturas explícitas, ordem topo->conteúdo->menu
     val rootDir = fixtures.absoluteFile.parentFile.parentFile
     val mainSrc = File(rootDir, "app/src/main/kotlin/br/com/primecell/registrodealbuns/MainActivity.kt").readText()
@@ -582,6 +582,86 @@ fun main(args: Array<String>) {
     check("limpa: segunda abertura mantém 126/278",
         restoredCopy.started && restoredCopy.bands.sumOf { it.heardTracks } == 126 &&
         restoredCopy.bands.sumOf { it.totalTracks } == 278)
+
+
+    // ===== v2.2.0: refino visual igual ao Muse/referências =====
+    check("visual engrenagem discreta (desenho <= 1/3 do toque)",
+        VisualDesign.gearIsDiscreet() && VisualDesign.gearPaddingDp() == 16)
+    check("visual cards bem arredondados", VisualDesign.CARD_RADIUS_DP >= 20 &&
+        VisualDesign.BUTTON_RADIUS_DP >= 16 && VisualDesign.MENU_RADIUS_DP >= 28)
+    check("visual logo/anél/medalha em destaque",
+        VisualDesign.LOGO_HEADER_DP >= 52 && VisualDesign.RING_DP >= 112 &&
+        VisualDesign.MEDAL_TROPHIES_WIDTH_DP >= 300)
+    check("fonte: fundo de show atrás de tudo",
+        mainSrc.contains("ConcertBackdrop(this)") &&
+        viewsSrc.contains("class ConcertBackdrop"))
+    check("fonte: artes reaproveitadas das referências",
+        viewsSrc.contains("ArtAssets.get(context, \"logo\")") &&
+        viewsSrc.contains("ArtAssets.get(context, \"platina_frame\")") &&
+        viewsSrc.contains("ArtAssets.get(context, \"medal_gold\")") &&
+        viewsSrc.contains("\"concert_bg\""))
+    val artDir = File(rootDir, "app/src/main/assets/art")
+    check("artes embutidas no APK (fundo, logo, platina, medalha)",
+        listOf("concert_bg", "logo", "platina_frame", "medal_gold").all {
+            val f = File(artDir, "$it.b64"); f.exists() && f.length() > 10000
+        })
+    check("fonte: título Zera branco + Disco dourado e subtítulo",
+        mainSrc.contains("brandText") &&
+        mainSrc.contains("Sua jornada musical em conquistas"))
+    check("fonte: engrenagem com padding que centra 16dp em 48dp",
+        mainSrc.contains("VisualDesign.gearPaddingDp()") &&
+        !mainSrc.contains("setPadding(dp(14), dp(14), dp(14), dp(14))"))
+    check("fonte: menu flutuante degradê e ícone de música em Bandas",
+        mainSrc.contains("VisualDesign.MENU_RADIUS_DP") &&
+        mainSrc.contains("Triple(\"music\", \"Bandas\", 1)"))
+    check("fonte: Início igual à referência (coleção, anel, platina, próximo)",
+        mainSrc.contains("Sua coleção musical") &&
+        mainSrc.contains("Continue explorando!") &&
+        mainSrc.contains("♛ PLATINA") &&
+        mainSrc.contains("sectionTitle(\"target\", \"Próximo troféu\")") &&
+        mainSrc.contains("Faltam "))
+    check("fonte: botões dourados em degradê e vazados",
+        mainSrc.contains("goldBg()") && mainSrc.contains("outlineButton"))
+    check("fonte: cards em degradê com sombra",
+        mainSrc.contains("cardBg") && mainSrc.contains("elevation = dp(6)"))
+    check("fonte: medalha Platina com arte da banda no centro",
+        viewsSrc.contains("platina_frame") && viewsSrc.contains("addCircle(cx, cy, r * 0.92f"))
+    val iconFg = File(rootDir,
+        "app/src/main/res/drawable/ic_launcher_foreground.xml").readText()
+    val iconBg = File(rootDir,
+        "app/src/main/res/drawable/ic_launcher_background.xml").readText()
+    check("ícone launcher: vinil com sulcos e troféu dourado",
+        iconFg.contains("vinil") && iconFg.contains("sulcos") &&
+        iconFg.contains("troféu") && iconFg.contains("#FFC21C"))
+    check("ícone launcher: fundo roxo de show em degradê",
+        iconBg.contains("gradient") && iconBg.contains("#2A1052"))
+    check("fonte: versão 2.2.0", mainSrc.contains("const val VERSION = \"2.2.0\""))
+
+
+    // subgênero específico (tags) em pt-BR, sem inventar
+    check("subgênero rock progressivo",
+        Subgenre.pick(listOf("rock", "progressive rock"), "Rock") == "Rock progressivo")
+    check("subgênero rock psicodélico",
+        Subgenre.pick(listOf("psychedelic rock"), "Rock") == "Rock psicodélico")
+    check("subgênero metal progressivo vence metal",
+        Subgenre.pick(listOf("metal", "progressive metal"), "Metal") == "Metal progressivo")
+    check("subgênero heavy metal vira Metal",
+        Subgenre.pick(listOf("heavy metal"), "Metal") == "Metal")
+    check("sem tag específica mostra o amplo",
+        Subgenre.pick(emptyList(), "Rock") == "Rock" &&
+        Subgenre.pick(listOf("seen live"), "Jazz") == "Jazz")
+    check("sem nada não inventa", Subgenre.pick(emptyList(), null) == null)
+    check("subgênero específico detectado",
+        Subgenre.isSpecific("Rock progressivo") && !Subgenre.isSpecific("Rock"))
+    check("fonte: gênero usa tags do MusicBrainz",
+        File(rootDir, "app/src/main/kotlin/br/com/primecell/registrodealbuns/Import.kt")
+            .readText().contains("Subgenre.pick(tags, broad)"))
+    check("fonte: Perfil rotula subgênero e capas nos tops",
+        mainSrc.contains("SUBGÊNERO MAIS OUVIDO") &&
+        mainSrc.contains("BANDA MAIS OUVIDA") &&
+        mainSrc.contains("ÁLBUM MAIS OUVIDO") &&
+        mainSrc.contains("MÚSICA MAIS OUVIDA") &&
+        mainSrc.contains("trkAlbum?.cover"))
 
     println("== $passed passaram, $failed falharam ==")
     if (failed > 0) kotlin.system.exitProcess(1)

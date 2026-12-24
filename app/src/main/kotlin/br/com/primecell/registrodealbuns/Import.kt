@@ -131,14 +131,43 @@ object Import {
 
     private val genreCache = ConcurrentHashMap<String, Pair<String, Long>>()
 
+    /**
+     * Subgênero específico do artista: tags do MusicBrainz (rock
+     * progressivo, rock psicodélico, metal...) mapeadas p/ pt-BR.
+     * Sem tag específica, cai no gênero amplo do iTunes, sem inventar.
+     */
     fun genreOf(artist: String): String? {
         val key = normKey(artist)
         genreCache[key]?.let { (genre, at) ->
             if (System.currentTimeMillis() - at < 7L * 24 * 3600 * 1000)
                 return genre.ifEmpty { null }
         }
-        val genre = searchItunes(artist)
-            .firstOrNull { normKey(it.name) == key }?.detail?.takeIf { it.isNotEmpty() }
+        var tags: List<String> = emptyList()
+        try {
+            val url = "https://musicbrainz.org/ws/2/artist/?query=" +
+                Net.enc("artist:\"$artist\"") + "&fmt=json&limit=5"
+            val arr = JSONObject(Net.httpGet(url, true)).optJSONArray("artists")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val a = arr.getJSONObject(i)
+                    if (normKey(a.optString("name", "")) != key) continue
+                    val tagArr = a.optJSONArray("tags")
+                    if (tagArr != null) {
+                        tags = (0 until tagArr.length())
+                            .map { tagArr.getJSONObject(it) }
+                            .sortedByDescending { it.optInt("count", 0) }
+                            .map { it.optString("name", "") }
+                            .filter { it.isNotEmpty() }
+                    }
+                    break
+                }
+            }
+        } catch (e: Exception) { /* sem tags: usa o gênero amplo */ }
+        val broad = try {
+            searchItunes(artist)
+                .firstOrNull { normKey(it.name) == key }?.detail?.takeIf { it.isNotEmpty() }
+        } catch (e: Exception) { null }
+        val genre = Subgenre.pick(tags, broad)
         genreCache[key] = (genre ?: "") to System.currentTimeMillis()
         return genre
     }

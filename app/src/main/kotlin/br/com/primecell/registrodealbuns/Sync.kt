@@ -287,6 +287,7 @@ object Sync {
         val artists = HashMap<String, Int>(); val artistDisp = HashMap<String, String>()
         val albums = HashMap<String, Int>(); val albumDisp = HashMap<String, String>()
         val tracks = HashMap<String, Int>(); val trackDisp = HashMap<String, String>()
+        val trackAlbum = HashMap<String, String>()
         var durationMs = 0L
         for (l in listens) {
             durationMs += l.durationMs
@@ -302,6 +303,8 @@ object Sync {
             val tk = "$ak|${trackKey(l.track)}"
             tracks[tk] = (tracks[tk] ?: 0) + 1
             if (!trackDisp.containsKey(tk)) trackDisp[tk] = l.track
+            if (l.album.isNotEmpty() && !trackAlbum.containsKey(tk))
+                trackAlbum[tk] = cleanAlbumTitle(l.album)
         }
         val st = JSONObject()
         st.put("source", source)
@@ -326,6 +329,7 @@ object Sync {
             }
             top(genreCounts)?.let { (genre, c) ->
                 st.put("genre", genre)
+                st.put("genreSpecific", Subgenre.isSpecific(genre))
                 st.put("genrePct", if (genreBase > 0) c * 100 / genreBase else 0)
             }
         } catch (e: Exception) { /* gênero é opcional */ }
@@ -337,6 +341,7 @@ object Sync {
         top(tracks)?.let { (k, c) ->
             st.put("topTrackTitle", trackDisp[k])
             st.put("topTrackArtist", artistDisp[k.substringBefore("|")])
+            trackAlbum[k]?.let { st.put("topTrackAlbum", it) }
             st.put("topTrackCount", c)
         }
         return st

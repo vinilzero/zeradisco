@@ -18,6 +18,9 @@ import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.util.Base64
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -43,7 +46,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * ZeraDisco 2.1.3 — reescrito do zero em Kotlin.
+ * ZeraDisco 2.2.0 — reescrito do zero em Kotlin.
  * Registro nasce vazio: o usuário adiciona/seleciona os artistas manualmente.
  * Menu inferior fixo: Início | Bandas | Conquistas | Perfil.
  * Topo: só logo/nome + engrenagem. Descobertas é seção do Início.
@@ -93,7 +96,7 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        const val VERSION = "2.1.3"
+        const val VERSION = "2.2.0"
         const val REQ_EXPORT = 41
         const val REQ_IMPORT = 42
     }
@@ -200,18 +203,91 @@ class MainActivity : Activity() {
             if (stroke != null) setStroke(dp(1), stroke)
         }
 
+    /** Fundo em degradê (dourado vivo / roxo de show), como no Muse. */
+    private fun gradientBg(
+        colors: IntArray, radiusDp: Int, stroke: Int? = null
+    ): GradientDrawable = GradientDrawable(
+        GradientDrawable.Orientation.TL_BR, colors
+    ).apply {
+        cornerRadius = dp(radiusDp).toFloat()
+        if (stroke != null) setStroke(dp(1), stroke)
+    }
+
+    private fun goldBg(radiusDp: Int = VisualDesign.BUTTON_RADIUS_DP): GradientDrawable =
+        gradientBg(
+            intArrayOf(Palette.GOLD_LIGHT, Palette.GOLD, Color.parseColor("#E89B00")),
+            radiusDp
+        )
+
+    private fun cardBg(gold: Boolean = false): GradientDrawable = gradientBg(
+        if (gold) intArrayOf(
+            Color.parseColor("#3A2403"), Color.parseColor("#1D1206"),
+            Color.parseColor("#120A24")
+        ) else intArrayOf(
+            Color.parseColor("#1B0E3D"), Palette.CARD, Color.parseColor("#0D0620")
+        ),
+        VisualDesign.CARD_RADIUS_DP,
+        if (gold) Palette.GOLD_DARK else Palette.BORDER
+    )
+
     private fun button(label: String, bg: Int, fg: Int): Button = Button(this).apply {
         text = label; setTextColor(fg); isAllCaps = false
-        background = roundedBg(bg, 14)
+        typeface = Typeface.DEFAULT_BOLD; textSize = 15f
+        background = if (bg == Palette.GOLD) goldBg()
+            else gradientBg(
+                intArrayOf(Palette.CARD2, Color.parseColor("#180B38")),
+                VisualDesign.BUTTON_RADIUS_DP, Palette.BORDER
+            )
+        elevation = dp(4).toFloat()
+        foreground = ripple()
         val lp = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(50)
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(52)
         ); lp.topMargin = dp(10); layoutParams = lp
     }
 
-    private fun card(): LinearLayout = LinearLayout(this).apply {
+    /** Botão vazado dourado (Compartilhar conquista / Ver detalhes). */
+    private fun outlineButton(label: String): Button = Button(this).apply {
+        text = label; setTextColor(Palette.GOLD); isAllCaps = false
+        typeface = Typeface.DEFAULT_BOLD; textSize = 15f
+        background = gradientBg(
+            intArrayOf(Color.parseColor("#1A0F02"), Color.parseColor("#120A24")),
+            VisualDesign.BUTTON_RADIUS_DP, Palette.GOLD
+        )
+        foreground = ripple()
+        val lp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(52)
+        ); lp.topMargin = dp(10); layoutParams = lp
+    }
+
+    /** Pílula PLATINA / selo dourado. */
+    private fun pill(label: String): TextView = text(label, 11, Palette.GOLD, true).apply {
+        background = gradientBg(
+            intArrayOf(Color.parseColor("#2A1A05"), Color.parseColor("#17102E")),
+            14, Palette.GOLD
+        )
+        setPadding(dp(10), dp(4), dp(10), dp(4))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+    }
+
+    /** Título Zera (branco) + Disco (dourado), como na referência. */
+    private fun brandText(size: Int): TextView = TextView(this).apply {
+        val span = SpannableString("ZeraDisco")
+        span.setSpan(
+            ForegroundColorSpan(Palette.GOLD), 4, 9,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+        text = span; textSize = size.toFloat(); setTextColor(Palette.TEXT)
+        typeface = Typeface.DEFAULT_BOLD
+        includeFontPadding = false
+    }
+
+    private fun card(gold: Boolean = false): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = roundedBg(Palette.CARD, 18, Palette.BORDER)
-        setPadding(dp(16), dp(14), dp(16), dp(14))
+        background = cardBg(gold)
+        elevation = dp(6).toFloat()
+        setPadding(dp(16), dp(15), dp(16), dp(15))
         val lp = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ); lp.bottomMargin = dp(12); layoutParams = lp
@@ -222,9 +298,9 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(14), 0, dp(10))
             addView(IconView(this@MainActivity, icon, Palette.GOLD).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
+                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
             })
-            addView(text(title, 18, Palette.TEXT, true).apply {
+            addView(text(title, VisualDesign.SECTION_SP, Palette.TEXT, true).apply {
                 setPadding(dp(8), 0, 0, 0)
             })
         }
@@ -234,7 +310,8 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)).apply {
                 rightMargin = dp(12)
             }
-            background = roundedBg(Palette.CARD2, if (round) sizeDp / 2 else 12, Palette.BORDER)
+            background = gradientBg(intArrayOf(Palette.CARD2, Color.parseColor("#120A24")), if (round) sizeDp / 2 else 14, if (round) Palette.GOLD_DARK else Palette.BORDER)
+            elevation = dp(4).toFloat()
             clipToOutline = true
             contentDescription = label
         }
@@ -261,7 +338,7 @@ class MainActivity : Activity() {
 
     private fun scrollPage(key: String, content: LinearLayout): ScrollView {
         val sv = ScrollView(this).apply {
-            setBackgroundColor(Palette.BG)
+            setBackgroundColor(Color.TRANSPARENT)
             isFillViewport = true
             addView(content)
         }
@@ -288,25 +365,40 @@ class MainActivity : Activity() {
 
     private fun rootLayout(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setBackgroundColor(Palette.BG)
-        setPadding(dp(16), dp(10), dp(16), dp(24))
+        setBackgroundColor(Color.TRANSPARENT)
+        setPadding(dp(16), dp(8), dp(16), dp(24))
     }
 
     private fun header(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-        setBackgroundColor(Palette.BG)
-        setPadding(dp(16), dp(12), dp(10), dp(8))
+        setBackgroundColor(Color.TRANSPARENT)
+        setPadding(dp(16), dp(10), dp(8), dp(6))
         addView(LogoView(this@MainActivity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
+            layoutParams = LinearLayout.LayoutParams(
+                dp(VisualDesign.LOGO_HEADER_DP), dp(VisualDesign.LOGO_HEADER_DP)
+            )
+            contentDescription = "ZeraDisco"
         })
-        addView(text("ZeraDisco", 21, Palette.TEXT, true).apply {
+        val titles = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
             setPadding(dp(10), 0, 0, 0)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            )
+        }
+        titles.addView(brandText(VisualDesign.TITLE_SP))
+        titles.addView(text(
+            "Sua jornada musical em conquistas", 12, Palette.MUTED
+        ).apply { includeFontPadding = false })
+        addView(titles)
+        // engrenagem discreta igual ao Muse: desenho de 16dp dentro do
+        // alvo de toque de 48dp (antes ocupava o cabeçalho inteiro)
+        val gearPad = dp(VisualDesign.gearPaddingDp())
         addView(IconView(this@MainActivity, "gear", Palette.MUTED).apply {
-            // alvo de toque de 48dp, desenho de 20dp (proporcional ao logo)
-            layoutParams = LinearLayout.LayoutParams(dp(MainLayout.GEAR_TOUCH_DP), dp(MainLayout.GEAR_TOUCH_DP))
-            setPadding(dp(14), dp(14), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                dp(MainLayout.GEAR_TOUCH_DP), dp(MainLayout.GEAR_TOUCH_DP)
+            )
+            setPadding(gearPad, gearPad, gearPad, gearPad)
             contentDescription = "Configurações"
             foreground = ripple()
             setOnClickListener { showSettings() }
@@ -318,21 +410,24 @@ class MainActivity : Activity() {
         // MATCH_PARENT dentro de pai sem altura fixa estica o menu pela
         // tela inteira (regressão v2.1.1) e o conteúdo some.
         val outer = FrameLayout(this).apply {
-            setBackgroundColor(Palette.BG)
+            setBackgroundColor(Color.TRANSPARENT)
             setPadding(dp(14), dp(6), dp(14), dp(14))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(MainLayout.MENU_OUTER_DP)
             )
         }
         val bar = FrameLayout(this).apply {
-            background = roundedBg(Palette.CARD, 26, Palette.BORDER)
+            background = gradientBg(
+                intArrayOf(Color.parseColor("#1D0F42"), Color.parseColor("#0B0420")),
+                VisualDesign.MENU_RADIUS_DP, Palette.BORDER
+            )
             setPadding(dp(8), dp(8), dp(8), dp(8))
-            elevation = dp(8).toFloat()
+            elevation = dp(12).toFloat()
         }
         menuBar = bar
         // indicador (pílula) atrás dos itens: desliza junto com o pager
         val indicator = View(this).apply {
-            background = roundedBg(Color.parseColor("#2A1A05"), 20)
+            background = gradientBg(intArrayOf(Color.parseColor("#3A2403"), Color.parseColor("#1D1206")), 22, Palette.GOLD_DARK)
             visibility = if (screen == 0) View.VISIBLE else View.INVISIBLE
             layoutParams = FrameLayout.LayoutParams(
                 0, dp(MainLayout.MENU_INDICATOR_DP), Gravity.CENTER_VERTICAL or Gravity.START
@@ -343,7 +438,7 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         menuCells.clear()
         val items = listOf(
-            Triple("home", "Início", 0), Triple("disc", "Bandas", 1),
+            Triple("home", "Início", 0), Triple("music", "Bandas", 1),
             Triple("trophy", "Conquistas", 2), Triple("person", "Perfil", 3)
         )
         for ((icon, label, idx) in items) {
@@ -361,11 +456,11 @@ class MainActivity : Activity() {
                 }
             }
             val iconView = IconView(this, icon, if (selected) Palette.GOLD else Palette.MUTED).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(25), dp(25)).apply {
                     gravity = Gravity.CENTER_HORIZONTAL
                 }
             }
-            val labelView = text(label, 11, if (selected) Palette.GOLD else Palette.MUTED, selected).apply {
+            val labelView = text(label, 12, if (selected) Palette.GOLD else Palette.MUTED, selected).apply {
                 gravity = Gravity.CENTER
                 textAlignment = View.TEXT_ALIGNMENT_CENTER
                 layoutParams = LinearLayout.LayoutParams(
@@ -417,7 +512,7 @@ class MainActivity : Activity() {
         pager = mainPager
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Palette.BG)
+            setBackgroundColor(Color.TRANSPARENT)
         }
         root.addView(header(), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(MainLayout.HEADER_DP)
@@ -428,7 +523,15 @@ class MainActivity : Activity() {
         root.addView(bottomMenu(), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(MainLayout.MENU_OUTER_DP)
         ))
-        setContentView(root)
+        // fundo de show roxo com plateia atrás de tudo
+        val shell = FrameLayout(this).apply { setBackgroundColor(Palette.BG) }
+        shell.addView(ConcertBackdrop(this), FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        shell.addView(root, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        setContentView(shell)
         if (mainPager != null) {
             mainPager.onPageScrolled = { position -> updateMenuIndicator(position) }
             mainPager.onPageSelected = { page ->
@@ -458,13 +561,16 @@ class MainActivity : Activity() {
         val root = rootLayout()
         root.gravity = Gravity.CENTER
         root.addView(LogoView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(110), dp(110)).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(132), dp(132)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
             }
         })
-        root.addView(text("ZeraDisco", 30, Palette.TEXT, true).apply {
-            gravity = Gravity.CENTER; setPadding(0, dp(14), 0, dp(6))
+        root.addView(brandText(34).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(14), 0, dp(2))
         })
+        root.addView(text(
+            "Sua jornada musical em conquistas", 13, Palette.GOLD
+        ).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(8)) })
         root.addView(text(
             "Seu registro de discografias ouvidas.\n" +
                 "Comece do zero: adicione os artistas que você quer acompanhar, " +
@@ -481,9 +587,16 @@ class MainActivity : Activity() {
         root.addView(button("Importar backup", Palette.CARD2, Palette.TEXT).apply {
             setOnClickListener { importBackupPicker() }
         })
-        setContentView(ScrollView(this).apply {
-            setBackgroundColor(Palette.BG); isFillViewport = true; addView(root)
-        })
+        val shell = FrameLayout(this).apply { setBackgroundColor(Palette.BG) }
+        shell.addView(ConcertBackdrop(this), FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        shell.addView(ScrollView(this).apply {
+            setBackgroundColor(Color.TRANSPARENT); isFillViewport = true; addView(root)
+        }, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        setContentView(shell)
     }
 
     // ---------- abas principais ----------
@@ -556,15 +669,32 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        heroCol.addView(text("Minha coleção", 20, Palette.TEXT, true))
-        heroCol.addView(text(
-            if (store.bands.isEmpty()) "Nenhum artista ainda.\nAdicione o primeiro em Bandas."
-            else "$heard de $total faixas ouvidas\n${store.bands.size} banda(s) no registro",
-            14, Palette.MUTED
-        ).apply { setPadding(0, dp(6), 0, 0) })
+        heroCol.addView(text("Sua coleção musical", 15, Palette.MUTED))
+        if (store.bands.isEmpty()) {
+            heroCol.addView(text(
+                "Nenhum artista ainda. Adicione o primeiro em Bandas.",
+                17, Palette.TEXT, true
+            ).apply { setPadding(0, dp(6), 0, 0) })
+        } else {
+            val big = SpannableString("$heard de $total faixas ouvidas")
+            val heardEnd = heard.toString().length
+            val totalStart = heardEnd + 4
+            big.setSpan(ForegroundColorSpan(Palette.GOLD), 0, heardEnd,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            big.setSpan(ForegroundColorSpan(Palette.GOLD), totalStart,
+                totalStart + total.toString().length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            heroCol.addView(TextView(this).apply {
+                text = big; textSize = 21f; setTextColor(Palette.TEXT)
+                typeface = Typeface.DEFAULT_BOLD; setPadding(0, dp(6), 0, 0)
+            })
+            heroCol.addView(text(
+                "Continue explorando!", 14, Palette.MUTED
+            ).apply { setPadding(0, dp(4), 0, 0) })
+        }
         heroRow.addView(heroCol)
         heroRow.addView(RingView(this, pct).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(104), dp(104))
+            layoutParams = LinearLayout.LayoutParams(dp(VisualDesign.RING_DP), dp(VisualDesign.RING_DP))
         })
         hero.addView(heroRow)
         root.addView(hero)
@@ -600,7 +730,7 @@ class MainActivity : Activity() {
             row.addView(col)
             row.addView(text("${album.pct}%", 16, Palette.BLUE, true))
             c.addView(row)
-            c.addView(BarView(this, album.pct, Palette.BLUE).apply {
+            c.addView(BarView(this, album.pct, Palette.GOLD).apply {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(8)
                 ).apply { topMargin = dp(10) }
@@ -615,7 +745,7 @@ class MainActivity : Activity() {
         val platinas = store.bands.filter { it.earned }
         val golds = store.bands.sumOf { it.goldCount }
         root.addView(sectionTitle("trophy", "Sala de Troféus"))
-        val trophyCard = card()
+        val trophyCard = card(gold = platinas.isNotEmpty())
         if (platinas.isEmpty() && golds == 0) {
             trophyCard.addView(text(
                 "Nenhum troféu ainda. Complete um álbum para ganhar o Disco de Ouro " +
@@ -628,14 +758,32 @@ class MainActivity : Activity() {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     setPadding(0, dp(4), 0, dp(4))
                 }
-                row.addView(TrophyIconView(this, true, Net.coverBitmap(this, b.image)).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(64), dp(64)).apply {
-                        rightMargin = dp(12)
-                    }
+                row.addView(MedalView(this, Net.coverBitmap(this, b.image)).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        dp(VisualDesign.MEDAL_HOME_DP), dp(64)
+                    ).apply { rightMargin = dp(10) }
                 })
-                val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                col.addView(text(b.name, 16, Palette.TEXT, true))
-                col.addView(text("Platina · Discografia completa!", 13, Palette.GOLD))
+                val col = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                    )
+                }
+                col.addView(pill("♛ PLATINA"))
+                col.addView(text(b.name, 18, Palette.TEXT, true).apply {
+                    setPadding(0, dp(6), 0, 0); maxLines = 2
+                })
+                col.addView(text(
+                    "Conquistada" + if (!b.trophyAt.isNullOrEmpty())
+                        " em ${isoToBr(b.trophyAt)}" else " · discografia completa!",
+                    13, Palette.MUTED
+                ))
+                col.addView(outlineButton("Compartilhar conquista").apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
+                    ).apply { topMargin = dp(8) }
+                    setOnClickListener { shareAchievement(b, null) }
+                })
                 row.addView(col)
                 row.setOnClickListener { celebrate(b, null) }
                 trophyCard.addView(row)
@@ -645,16 +793,49 @@ class MainActivity : Activity() {
                 14, Palette.MUTED
             ).apply { setPadding(0, dp(6), 0, 0) })
         }
+        root.addView(trophyCard)
         // próximo troféu (mesma regra no Início e em Conquistas)
         val nextTrophy = nextTrophy()
         if (nextTrophy != null) {
-            trophyCard.addView(text(
-                "Próximo troféu: ${nextTrophy.second.title} (${nextTrophy.first.name}) — " +
-                    "faltam ${nextTrophy.second.tracks.size - nextTrophy.second.heardCount} faixa(s)",
-                13, Palette.MUTED
-            ).apply { setPadding(0, dp(8), 0, 0) })
+            root.addView(sectionTitle("target", "Próximo troféu"))
+            val nc = card()
+            val nr = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            }
+            nr.addView(coverView(nextTrophy.second.cover, nextTrophy.second.title, 62))
+            val ncol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                )
+            }
+            ncol.addView(text(
+                "${nextTrophy.second.title} — ${nextTrophy.first.name}",
+                16, Palette.TEXT, true
+            ).apply { maxLines = 2 })
+            ncol.addView(text(
+                "Faltam ${nextTrophy.second.tracks.size - nextTrophy.second.heardCount} " +
+                    "faixas para o Disco de Ouro",
+                13, Palette.GOLD
+            ))
+            nr.addView(ncol)
+            nr.addView(IconView(this, "chevron-right", Palette.MUTED).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+            })
+            nc.addView(nr)
+            nc.addView(BarView(this, nextTrophy.second.pct, Palette.GOLD).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(8)
+                ).apply { topMargin = dp(10) }
+            })
+            nc.setOnClickListener {
+                showTracks(
+                    store.bands.indexOf(nextTrophy.first),
+                    nextTrophy.first.albums.indexOf(nextTrophy.second)
+                )
+            }
+            root.addView(nc)
         }
-        root.addView(trophyCard)
 
         // Descobertas (sempre visível)
         root.addView(sectionTitle("search", "Descobertas"))
@@ -731,7 +912,7 @@ class MainActivity : Activity() {
             val r = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             }
-            r.addView(bandAvatar(band, 56))
+            r.addView(bandAvatar(band, 60))
             val col = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -746,8 +927,14 @@ class MainActivity : Activity() {
             nameRow.addView(text("${band.pct}%", 16,
                 if (band.pct == 100) Palette.GOLD else Palette.BLUE, true))
             col.addView(nameRow)
+            val nextAlbum = band.albums.firstOrNull { !it.complete }
+            val nextTrack = nextAlbum?.tracks?.firstOrNull { !it.heard }
+            if (nextAlbum != null && nextTrack != null) col.addView(text(
+                "Próxima: ${nextTrack.title} — ${nextAlbum.title}",
+                13, Palette.MUTED
+            ).apply { maxLines = 1 })
             col.addView(text(
-                "${band.albums.size} álbuns · ${band.heardTracks}/${band.totalTracks} faixas",
+                "${band.heardTracks} de ${band.totalTracks} faixas · ${band.albums.size} álbuns",
                 13, Palette.MUTED
             ))
             // conquistas resumidas do artista
@@ -792,7 +979,15 @@ class MainActivity : Activity() {
         val band = store.bands[bandIdx]
         val root = rootLayout()
         root.addView(backRow(band.name))
-        val head = card()
+        val headFrame = ConcertFrame(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) }
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(15), dp(16), dp(15))
+        }
         val hr = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         }
@@ -814,7 +1009,8 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(8)
             ).apply { topMargin = dp(10) }
         })
-        root.addView(head)
+        headFrame.addView(head)
+        root.addView(headFrame)
 
         if (band.albums.isEmpty()) {
             val c = card()
@@ -927,9 +1123,13 @@ class MainActivity : Activity() {
         album.tracks.forEachIndexed { tIdx, track ->
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                background = roundedBg(
-                    if (track.heard) Color.parseColor("#1D1440") else Palette.CARD, 14, Palette.BORDER
+                background = gradientBg(
+                    if (track.heard) intArrayOf(
+                        Color.parseColor("#241254"), Color.parseColor("#150B30")
+                    ) else intArrayOf(Palette.CARD, Color.parseColor("#0D0620")),
+                    16, if (track.heard) Palette.GOLD_DARK else Palette.BORDER
                 )
+                elevation = dp(3).toFloat()
                 setPadding(dp(12), dp(10), dp(8), dp(10))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -948,7 +1148,8 @@ class MainActivity : Activity() {
                 }
             })
             val play = FrameLayout(this).apply {
-                background = roundedBg(Palette.GOLD, 24)
+                background = goldBg(24)
+                elevation = dp(4).toFloat()
                 layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
                 contentDescription = "Ouvir ${track.title} no serviço de streaming"
                 foreground = ripple()
@@ -1030,7 +1231,7 @@ class MainActivity : Activity() {
         val golds = store.bands.flatMap { b -> b.albums.filter { it.earned }.map { b to it } }
         // Platina em destaque
         for (b in platinas) {
-            val frame = ConcertFrame(this).apply {
+            val frame = ConcertFrame(this, goldBorder = true).apply {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { bottomMargin = dp(12) }
@@ -1040,9 +1241,14 @@ class MainActivity : Activity() {
                 setPadding(dp(16), dp(14), dp(16), dp(16))
             }
             col.addView(MedalView(this, Net.coverBitmap(this, b.image)).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(190), dp(190))
+                layoutParams = LinearLayout.LayoutParams(
+                    dp(VisualDesign.MEDAL_TROPHIES_WIDTH_DP), dp(184)
+                )
             })
-            col.addView(text(b.name, 20, Palette.TEXT, true))
+            col.addView(pill("♛ PLATINA"))
+            col.addView(text(b.name, 22, Palette.TEXT, true).apply {
+                setPadding(0, dp(8), 0, 0); gravity = Gravity.CENTER
+            })
             col.addView(text("Discografia completa!", 14, Palette.GOLD))
             col.addView(text(
                 "${b.albums.size} álbuns · ${b.totalTracks} faixas" +
@@ -1059,7 +1265,7 @@ class MainActivity : Activity() {
         // próximo troféu (mesma regra no Início e em Conquistas)
         val nextTrophy = nextTrophy()
         if (nextTrophy != null) {
-            root.addView(sectionTitle("trophy", "Próximo troféu"))
+            root.addView(sectionTitle("target", "Próximo troféu"))
             val c = card()
             val r = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -1270,7 +1476,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(8), 0, dp(6))
         }
         head.addView(LogoView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(84), dp(84))
+            layoutParams = LinearLayout.LayoutParams(dp(92), dp(92))
         })
         val userLabel = when {
             store.syncSource == "librefm" && store.libreUser.isNotBlank() -> "@${store.libreUser}"
@@ -1307,7 +1513,8 @@ class MainActivity : Activity() {
             for ((label, value) in chunk) {
                 val cell = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-                    background = roundedBg(Palette.CARD, 16, Palette.BORDER)
+                    background = cardBg()
+                    elevation = dp(5).toFloat()
                     setPadding(dp(10), dp(14), dp(10), dp(14))
                     layoutParams = LinearLayout.LayoutParams(0,
                         ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -1324,7 +1531,11 @@ class MainActivity : Activity() {
         val genre = stats?.optString("genre", "") ?: ""
         if (genre.isNotEmpty()) {
             val c = card()
-            c.addView(text("GÊNERO MAIS OUVIDO", 11, Palette.MUTED, true))
+            c.addView(text(
+                if (stats?.optBoolean("genreSpecific", false) == true)
+                    "SUBGÊNERO MAIS OUVIDO" else "GÊNERO MAIS OUVIDO",
+                11, Palette.MUTED, true
+            ))
             c.addView(text(genre, 19, Palette.TEXT, true).apply {
                 setPadding(0, dp(4), 0, dp(8))
             })
@@ -1360,7 +1571,7 @@ class MainActivity : Activity() {
                 any = true
                 val tb = store.bands.firstOrNull { normKey(it.name) == normKey(topArtist) }
                 top.addView(topRow("BANDA MAIS OUVIDA",
-                    if (tb != null) bandAvatar(tb, 48) else coverView(null, topArtist, 48),
+                    if (tb != null) bandAvatar(tb, 56) else coverView(null, topArtist, 56, round = true),
                     topArtist, stats.optInt("topArtistCount", 0)))
             }
             val topAlbum = stats.optString("topAlbumTitle", "")
@@ -1370,7 +1581,7 @@ class MainActivity : Activity() {
                 val ab = store.bands.firstOrNull { normKey(it.name) == normKey(albArtist) }
                 val alb = ab?.albums?.firstOrNull { normKey(it.title) == normKey(topAlbum) }
                 top.addView(topRow("ÁLBUM MAIS OUVIDO",
-                    coverView(alb?.cover, topAlbum, 48),
+                    coverView(alb?.cover, topAlbum, 56),
                     if (albArtist.isEmpty()) topAlbum else "$topAlbum — $albArtist",
                     stats.optInt("topAlbumCount", 0)))
             }
@@ -1379,8 +1590,19 @@ class MainActivity : Activity() {
                 any = true
                 val trkArtist = stats.optString("topTrackArtist", "")
                 val kb = store.bands.firstOrNull { normKey(it.name) == normKey(trkArtist) }
+                // capa do álbum da música (registro ou fonte); sem álbum, foto da banda
+                val trkAlbumName = stats.optString("topTrackAlbum", "")
+                val trkAlbum = kb?.albums?.firstOrNull {
+                    normKey(it.title) == normKey(trkAlbumName) ||
+                        it.tracks.any { t -> trackKey(t.title) == trackKey(topTrack) }
+                }
                 top.addView(topRow("MÚSICA MAIS OUVIDA",
-                    if (kb != null) bandAvatar(kb, 48) else coverView(null, topTrack, 48),
+                    when {
+                        trkAlbum?.cover != null ->
+                            coverView(trkAlbum.cover, trkAlbum.title, 56)
+                        kb != null -> bandAvatar(kb, 56)
+                        else -> coverView(null, topTrack, 56)
+                    },
                     if (trkArtist.isEmpty()) topTrack else "$topTrack — $trkArtist",
                     stats.optInt("topTrackCount", 0)))
             }
@@ -1482,7 +1704,7 @@ class MainActivity : Activity() {
             setText(value)
             setTextColor(Palette.TEXT)
             setHintTextColor(Palette.MUTED)
-            background = roundedBg(Palette.CARD2, 12, Palette.BORDER)
+            background = gradientBg(intArrayOf(Palette.CARD2, Color.parseColor("#120A24")), 14, Palette.BORDER)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             inputType = if (password)
                 InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -1523,7 +1745,7 @@ class MainActivity : Activity() {
 
         // Sincronização
         val sync = card()
-        sync.addView(text("Sincronização", 17, Palette.TEXT, true))
+        sync.addView(text("Sincronização", 18, Palette.TEXT, true))
         sync.addView(text(
             "Fonte do histórico de músicas ouvidas. O ArchiveTune envia para a " +
                 "fonte e o ZeraDisco marca as faixas automaticamente.",
@@ -1613,7 +1835,7 @@ class MainActivity : Activity() {
 
         // Onde ouvir
         val play = card()
-        play.addView(text("Onde ouvir", 17, Palette.TEXT, true))
+        play.addView(text("Onde ouvir", 18, Palette.TEXT, true))
         play.addView(text(
             "Serviço que o botão de play de cada faixa abre (não marca nada).",
             13, Palette.MUTED
@@ -1632,7 +1854,7 @@ class MainActivity : Activity() {
 
         // Capas/discografia
         val covers = card()
-        covers.addView(text("Capas e discografia", 17, Palette.TEXT, true))
+        covers.addView(text("Capas e discografia", 18, Palette.TEXT, true))
         covers.addView(text(
             "Atualização automática ao adicionar artistas e na sincronização. " +
                 "Use o botão como reserva manual.",
@@ -1645,7 +1867,7 @@ class MainActivity : Activity() {
 
         // Backup
         val backup = card()
-        backup.addView(text("Backup", 17, Palette.TEXT, true))
+        backup.addView(text("Backup", 18, Palette.TEXT, true))
         backup.addView(button("Exportar backup (JSON)", Palette.CARD2, Palette.TEXT).apply {
             setOnClickListener { exportBackupPicker() }
         })
@@ -1656,7 +1878,7 @@ class MainActivity : Activity() {
 
         // Sobre + apagar
         val about = card()
-        about.addView(text("Sobre", 17, Palette.TEXT, true))
+        about.addView(text("Sobre", 18, Palette.TEXT, true))
         val (heard, total, _) = totals()
         about.addView(text(
             "ZeraDisco $VERSION\n${store.bands.size} banda(s) · " +
@@ -2035,7 +2257,7 @@ class MainActivity : Activity() {
         }
         celebrating = true
         val overlay = FrameLayout(this).apply { setBackgroundColor(Color.argb(200, 4, 1, 12)) }
-        val frame = ConcertFrame(this, radiusDp = 22, veil = 0.35f).apply {
+        val frame = ConcertFrame(this, radiusDp = 24, veil = 0.30f, goldBorder = true).apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER
@@ -2047,7 +2269,7 @@ class MainActivity : Activity() {
         }
         if (album == null) {
             col.addView(MedalView(this, Net.coverBitmap(this, band.image, 640)).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(210), dp(210))
+                layoutParams = LinearLayout.LayoutParams(dp(300), dp(184))
             })
             col.addView(text(band.name, 22, Palette.TEXT, true))
             col.addView(text("Discografia completa!", 15, Palette.GOLD, true))
@@ -2083,7 +2305,7 @@ class MainActivity : Activity() {
             Color.parseColor("#3D2800")).apply {
             setOnClickListener { shareAchievement(band, album) }
         })
-        col.addView(button("Ver detalhes do troféu", Palette.CARD2, Palette.TEXT).apply {
+        col.addView(outlineButton("Ver detalhes do troféu").apply {
             setOnClickListener {
                 celebrating = false
                 celebrationQueue.clear()
@@ -2115,7 +2337,8 @@ class MainActivity : Activity() {
         }
         overlay.addView(confetti)
         val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(Palette.BG)
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.TRANSPARENT)
         }
         root.addView(header(), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(MainLayout.HEADER_DP)
@@ -2126,7 +2349,14 @@ class MainActivity : Activity() {
         root.addView(bottomMenu(), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(MainLayout.MENU_OUTER_DP)
         ))
-        setContentView(root)
+        val shell = FrameLayout(this).apply { setBackgroundColor(Palette.BG) }
+        shell.addView(ConcertBackdrop(this), FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        shell.addView(root, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        setContentView(shell)
         close.contentDescription = "Fechar celebração"
         close.setOnClickListener { closeCelebration() }
         overlay.setOnClickListener { /* toque fora do card não fecha sem querer */ }
@@ -2166,7 +2396,23 @@ class MainActivity : Activity() {
                 p.style = Paint.Style.FILL
                 val cx = w / 2f
                 if (album == null) {
-                    drawMedal(c, cx, 430f, 300f, Net.coverBitmap(this, band.image, 800), p)
+                    val frameBmp = ArtAssets.get(this, "platina_frame")
+                    if (frameBmp != null) {
+                        c.drawBitmap(frameBmp, null, RectF(90f, 150f, w - 90f, 700f), p)
+                        val artBmp = Net.coverBitmap(this, band.image, 800)
+                        if (artBmp != null) {
+                            val save = c.save()
+                            val clip = android.graphics.Path().apply {
+                                addCircle(cx, 436f, 185f, android.graphics.Path.Direction.CW)
+                            }
+                            c.clipPath(clip)
+                            c.drawBitmap(artBmp, null,
+                                RectF(cx - 185f, 251f, cx + 185f, 621f), p)
+                            c.restoreToCount(save)
+                        }
+                    } else {
+                        drawMedal(c, cx, 430f, 300f, Net.coverBitmap(this, band.image, 800), p)
+                    }
                 } else {
                     drawGoldDisc(c, cx, 430f, 300f, p)
                 }
