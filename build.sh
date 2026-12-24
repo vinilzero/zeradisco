@@ -17,8 +17,8 @@ if [ -d "$SDK/jdk" ]; then export JAVA_HOME="$SDK/jdk"; fi
 export PATH="${JAVA_HOME:-}/bin:$PATH"
 BT="$SDK/build-tools/34.0.0"
 ANDROID_JAR="$SDK/platforms/android-34/android.jar"
-VERSION_CODE="${VERSION_CODE:-8}"
-VERSION_NAME="${VERSION_NAME:-1.7}"
+VERSION_CODE="${VERSION_CODE:-9}"
+VERSION_NAME="${VERSION_NAME:-1.8}"
 OUT_APK="${OUT_APK:-build/ZeraDisco.apk}"
 mkdir -p build/gen build/classes build/dex "$(dirname "$OUT_APK")"
 

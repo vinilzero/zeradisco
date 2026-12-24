@@ -30,8 +30,9 @@ sem repetir álbum e sem perder o fio de onde parou.
 - **Descobertas** — artista fora do registro com **5 ou mais músicas
   distintas** ouvidas aparece na aba **Descobertas** para você decidir se adiciona
   (música avulsa não vira sugestão; ignorar é lembrado).
-- **Três abas com deslize** — **Bandas** (continue de onde parou: próxima
-  faixa de cada banda), **Troféus** (Sala de Troféus: Platinas em destaque,
+- **Três abas com deslize** — **Bandas** (card grande "Continue de onde
+  parou" com a próxima faixa do álbum em andamento, mais a próxima faixa de
+  cada banda), **Troféus** (Sala de Troféus: Platinas em destaque,
   próximo troféu e prateleira por banda) e **Descobertas**; deslize o dedo
   ou toque na aba para trocar.
 - **Backup** — exportar/importar o registro em JSON.

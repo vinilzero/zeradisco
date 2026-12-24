@@ -507,14 +507,23 @@ public class MainActivity extends Activity {
             try {
                 JSONObject seed = new JSONObject(SeedData.JSON);
                 parseBands(seed.optJSONArray("bands"));
-                // Álbuns/discografias já completos no exemplo entram conquistados
+                // Username do ListenBrainz pode vir no seed local (opcional;
+                // o seed público/genérico não traz nenhum).
+                String seedUser = seed.optString("lbUser", "").trim();
+                if (!seedUser.isEmpty()) lbUser = seedUser;
+                // Álbuns/discografias já completos no exemplo entram conquistados,
+                // preservando a data do seed quando ela existe.
                 for (Band b : bands) {
                     for (Album a : b.albums)
-                        if (albumComplete(a)) a.trophyAt = todayIso();
-                    if (complete(b)) b.trophyAt = todayIso();
+                        if (albumComplete(a) && a.trophyAt == null) a.trophyAt = todayIso();
+                    if (complete(b) && b.trophyAt == null) b.trophyAt = todayIso();
                 }
             } catch (Exception ignored) {}
             started = true; save(); showBands();
+            // Instalação limpa já sincroniza e agenda o sync de 5 min.
+            if (autoSync && !lbUser.isEmpty()) syncListenBrainz(lbUser, null, true);
+            autoHandler.removeCallbacks(autoRunnable);
+            autoHandler.postDelayed(autoRunnable, 5L*60*1000);
         });
         root.addView(exemplo);
 
@@ -739,6 +748,49 @@ public class MainActivity extends Activity {
         root.addView(text(greeting()+"! 🎧",21,TEXT,true));
         TextView sub=text("Continue de onde parou",14,MUTED,false);
         sub.setPadding(0,dp(3),0,dp(14)); root.addView(sub);
+        // Card grande "Continue de onde parou" (paridade com a home do Muse):
+        // álbum parcialmente ouvido de banda não zerada, a partir da próxima
+        // faixa não ouvida de cada banda; entre os candidatos, o álbum com
+        // mais faixas já ouvidas (o andamento principal).
+        int contBand=-1, contAlbum=-1, contTrack=-1, contHeard=-1;
+        for(int i=0;i<bands.size();i++){
+            Band b=bands.get(i);
+            if(totalTracks(b)==0 || heardTracks(b)>=totalTracks(b)) continue;
+            Object[] nx=nextOf(b);
+            if(nx==null) continue;
+            Album a=(Album)nx[0]; int heard=heardTracks(a);
+            if(heard>0 && heard<a.tracks.size() && heard>contHeard){
+                contBand=i; contAlbum=b.albums.indexOf(a);
+                contTrack=(int)nx[1]; contHeard=heard;
+            }
+        }
+        if(contBand>=0){
+            final int fb=contBand, fa=contAlbum;
+            Band b=bands.get(contBand); Album a=b.albums.get(contAlbum);
+            int heard=heardTracks(a), total=a.tracks.size(), rem=total-heard;
+            LinearLayout c=card();
+            c.setBackground(rounded(Color.parseColor("#1E2436"),16));
+            c.setPadding(dp(16),dp(16),dp(16),dp(16));
+            LinearLayout r=new LinearLayout(this); r.setGravity(Gravity.CENTER_VERTICAL);
+            r.addView(coverView(a.cover,slug(b.name)+"__"+slug(a.title)+".jpg",a.title,88));
+            LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL);
+            col.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
+            col.addView(text("▶ CONTINUE DE ONDE PAROU",12,ACCENT,true));
+            TextView track=text((contTrack+1)+". "+a.tracks.get(contTrack).title,20,TEXT,true);
+            track.setMaxLines(2);
+            track.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            track.setPadding(0,dp(4),0,dp(2)); col.addView(track);
+            TextView alb=text(a.title+(a.year>0?" ("+a.year+")":"")+" — "+b.name,14,MUTED,false);
+            alb.setMaxLines(2); col.addView(alb);
+            col.addView(text(heard+" de "+total+" faixas ouvidas • "
+                +(rem==1?"falta 1 faixa":"faltam "+rem+" faixas"),13,ACCENT,false));
+            r.addView(col); c.addView(r);
+            c.addView(bar(pct(heard,total),ACCENT));
+            c.setContentDescription("Continuar "+a.title+" de "+b.name
+                +", próxima faixa "+a.tracks.get(contTrack).title);
+            c.setOnClickListener(v->showTracks(fb,fa));
+            root.addView(c);
+        }
         LinearLayout row=new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
         TextView sb=text("Suas bandas",17,TEXT,true);
         sb.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
@@ -1333,9 +1385,21 @@ public class MainActivity extends Activity {
         return v;
     }
 
+    /** Botão de compartilhar compacto e discreto (como no Muse): pílula
+     *  pequena em CARD2 com texto dourado, nunca barra larga amarela. */
     Button shareButton() {
-        Button b = button("📤 Compartilhar conquista", ACCENT, Color.BLACK);
-        b.setTextSize(15);
+        Button b = new Button(this);
+        b.setText("📤 Compartilhar conquista");
+        b.setTextColor(ACCENT); b.setTextSize(13);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setBackground(rounded(CARD2, 20));
+        b.setAllCaps(false);
+        b.setMinWidth(0); b.setMinimumWidth(0);
+        b.setPadding(dp(14), 0, dp(14), 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
+        lp.topMargin = dp(10);
+        b.setLayoutParams(lp);
         return b;
     }
 
@@ -1730,7 +1794,7 @@ public class MainActivity extends Activity {
             if (b.trophyAt != null) abPlat++;
             for (Album a : b.albums) if (a.trophyAt != null) abGold++;
         }
-        TextView abTxt = text("ZeraDisco — versão 1.7\n"
+        TextView abTxt = text("ZeraDisco — versão 1.8\n"
                 + "Seu registro: " + bands.size() + (bands.size() == 1 ? " banda" : " bandas")
                 + " • " + abAlbums + " álbuns • " + abHeard + " de " + abTracks + " faixas ouvidas\n"
                 + "Conquistas: " + abGold + (abGold == 1 ? " Disco de Ouro" : " Discos de Ouro")
@@ -1858,7 +1922,7 @@ public class MainActivity extends Activity {
                             + (maxTs > 0 ? "&max_ts=" + maxTs : "");
                     HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
                     conn.setConnectTimeout(15000); conn.setReadTimeout(20000);
-                    conn.setRequestProperty("User-Agent", "ZeraDisco/1.7 (Android)");
+                    conn.setRequestProperty("User-Agent", "ZeraDisco/1.8 (Android)");
                     int code = conn.getResponseCode();
                     if (code == 404) { error = "Usuário \"" + user + "\" não encontrado no ListenBrainz. Confira o nome."; break; }
                     if (code != 200) { error = "O ListenBrainz respondeu com erro (" + code + "). Tente de novo mais tarde."; break; }
@@ -2027,7 +2091,7 @@ public class MainActivity extends Activity {
     // ---------- APIs públicas de música (discografia e capas) ----------
     // MusicBrainz + Cover Art Archive primeiro; iTunes como reserva automática;
     // Deezer como última tentativa para imagem da banda. Sem chave/senha.
-    static final String UA = "ZeraDisco/1.7 (Android)";
+    static final String UA = "ZeraDisco/1.8 (Android)";
     static long lastMbCall = 0;
 
     File coversDir() {
