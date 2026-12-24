@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Compila e assina o ZeraDisco.apk sem Gradle (aapt2 + javac + d8).
+# Compila e assina o ZeraDisco (Kotlin) sem Gradle: aapt2 + kotlinc + d8.
 #
-# Requisitos: JDK 17 e Android SDK (build-tools 34 + platform android-34).
+# Requisitos: JDK 17, Android SDK (build-tools 34 + platform android-34)
+# e o compilador Kotlin (kotlinc no PATH ou em ~/workspace/tools/kotlinc).
 # Aponte ANDROID_SDK_ROOT (ou ANDROID_HOME) para o seu SDK; se a pasta
 # ~/workspace/android-sdk existir, ela é usada como padrão.
 #
 # Assinatura: copie keystore.properties.example para keystore.properties
 # (ignorado pelo git) e ajuste. Sem esse arquivo, uma keystore de
-# desenvolvimento é gerada localmente. NUNCA versione a keystore/senhas:
-# atualizações por cima só instalam se assinadas com a mesma chave.
+# desenvolvimento é gerada localmente. NUNCA versione a keystore/senhas.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -17,14 +17,13 @@ if [ -d "$SDK/jdk" ]; then export JAVA_HOME="$SDK/jdk"; fi
 export PATH="${JAVA_HOME:-}/bin:$PATH"
 BT="$SDK/build-tools/34.0.0"
 ANDROID_JAR="$SDK/platforms/android-34/android.jar"
-VERSION_CODE="${VERSION_CODE:-16}"
-VERSION_NAME="${VERSION_NAME:-1.15}"
+KOTLINC="${KOTLINC:-$(command -v kotlinc || echo "$HOME/workspace/tools/kotlinc/bin/kotlinc")}"
+KOTLIN_HOME="$(dirname "$(dirname "$KOTLINC")")"
+KOTLIN_STDLIB="$KOTLIN_HOME/lib/kotlin-stdlib.jar"
+VERSION_CODE="${VERSION_CODE:-20}"
+VERSION_NAME="${VERSION_NAME:-2.0.0}"
 OUT_APK="${OUT_APK:-build/ZeraDisco.apk}"
 mkdir -p build/gen build/classes build/dex "$(dirname "$OUT_APK")"
-
-# Seed inicial: o arquivo real é local/ignorado; sem ele, usa o exemplo genérico.
-SEED="app/src/main/java/br/com/primecell/registrodealbuns/SeedData.java"
-if [ ! -f "$SEED" ]; then cp "$SEED.example" "$SEED"; fi
 
 # 1) recursos
 "$BT/aapt2" compile --dir app/src/main/res -o build/res.zip
@@ -37,12 +36,12 @@ if [ ! -f "$SEED" ]; then cp "$SEED.example" "$SEED"; fi
   -A app/src/main/assets \
   build/res.zip
 
-# 2) código Java -> .class -> classes.dex
-find app/src/main/java build/gen -name '*.java' > build/sources.txt
-javac -encoding UTF-8 -source 8 -target 8 \
-  -classpath "$ANDROID_JAR" -d build/classes @build/sources.txt
+# 2) Kotlin -> .class -> classes.dex (com a stdlib do Kotlin)
+find app/src/main/kotlin -name '*.kt' > build/sources.txt
+"$KOTLINC" -classpath "$ANDROID_JAR" -jvm-target 1.8 \
+  -d build/classes @build/sources.txt
 "$BT/d8" --lib "$ANDROID_JAR" --min-api 26 --output build/dex \
-  $(find build/classes -name '*.class')
+  $(find build/classes -name '*.class') "$KOTLIN_STDLIB"
 
 # 3) junta o dex no APK e alinha
 cp build/dex/classes.dex build/classes.dex
