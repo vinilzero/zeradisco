@@ -571,9 +571,37 @@ public class MainActivity extends Activity {
             tabViews=tabs; underlines=lines; page=initial;
             strip.setOrientation(LinearLayout.HORIZONTAL);
             for (View pg: pages) strip.addView(pg);
+            // A faixa precisa ter a largura de TODAS as páginas. Com
+            // WRAP_CONTENT o FrameLayout a media limitada à largura de uma
+            // página só, e as páginas 2/3 eram recortadas (abas vazias).
             addView(strip, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             setBackgroundColor(BG);
+        }
+        @Override protected void onMeasure(int widthSpec,int heightSpec){
+            super.onMeasure(widthSpec,heightSpec);
+            int w=getMeasuredWidth(), h=getMeasuredHeight();
+            if(w==0 || strip.getChildCount()==0) return;
+            // Cada página ocupa exatamente a largura do pager e a faixa
+            // ocupa página × quantidade, mesmo passando da largura do pai.
+            for(int i=0;i<strip.getChildCount();i++){
+                View ch=strip.getChildAt(i);
+                ViewGroup.LayoutParams lp=ch.getLayoutParams();
+                if(lp==null){
+                    ch.setLayoutParams(new LinearLayout.LayoutParams(
+                        w, ViewGroup.LayoutParams.MATCH_PARENT));
+                } else {
+                    lp.width=w; lp.height=ViewGroup.LayoutParams.MATCH_PARENT;
+                }
+            }
+            ViewGroup.LayoutParams slp=strip.getLayoutParams();
+            if(slp!=null){
+                slp.width=w*strip.getChildCount();
+                slp.height=ViewGroup.LayoutParams.MATCH_PARENT;
+            }
+            strip.measure(
+                MeasureSpec.makeMeasureSpec(w*strip.getChildCount(),MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(h,MeasureSpec.EXACTLY));
         }
         @Override protected void onSizeChanged(int w,int h,int ow,int oh){
             super.onSizeChanged(w,h,ow,oh);
@@ -583,6 +611,9 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.MATCH_PARENT);
                 ch.setLayoutParams(lp);
             }
+            FrameLayout.LayoutParams slp=new FrameLayout.LayoutParams(
+                w*strip.getChildCount(), ViewGroup.LayoutParams.MATCH_PARENT);
+            strip.setLayoutParams(slp);
             strip.requestLayout();
             scrollTo(page*w,0);
         }
@@ -1699,7 +1730,7 @@ public class MainActivity extends Activity {
             if (b.trophyAt != null) abPlat++;
             for (Album a : b.albums) if (a.trophyAt != null) abGold++;
         }
-        TextView abTxt = text("ZeraDisco — versão 1.6\n"
+        TextView abTxt = text("ZeraDisco — versão 1.7\n"
                 + "Seu registro: " + bands.size() + (bands.size() == 1 ? " banda" : " bandas")
                 + " • " + abAlbums + " álbuns • " + abHeard + " de " + abTracks + " faixas ouvidas\n"
                 + "Conquistas: " + abGold + (abGold == 1 ? " Disco de Ouro" : " Discos de Ouro")
@@ -1827,7 +1858,7 @@ public class MainActivity extends Activity {
                             + (maxTs > 0 ? "&max_ts=" + maxTs : "");
                     HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
                     conn.setConnectTimeout(15000); conn.setReadTimeout(20000);
-                    conn.setRequestProperty("User-Agent", "ZeraDisco/1.6 (Android)");
+                    conn.setRequestProperty("User-Agent", "ZeraDisco/1.7 (Android)");
                     int code = conn.getResponseCode();
                     if (code == 404) { error = "Usuário \"" + user + "\" não encontrado no ListenBrainz. Confira o nome."; break; }
                     if (code != 200) { error = "O ListenBrainz respondeu com erro (" + code + "). Tente de novo mais tarde."; break; }
@@ -1996,7 +2027,7 @@ public class MainActivity extends Activity {
     // ---------- APIs públicas de música (discografia e capas) ----------
     // MusicBrainz + Cover Art Archive primeiro; iTunes como reserva automática;
     // Deezer como última tentativa para imagem da banda. Sem chave/senha.
-    static final String UA = "ZeraDisco/1.6 (Android)";
+    static final String UA = "ZeraDisco/1.7 (Android)";
     static long lastMbCall = 0;
 
     File coversDir() {
