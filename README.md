@@ -28,13 +28,22 @@ sem repetir álbum e sem perder o fio de onde parou.
   pelo sync). Roda ao abrir e a cada 5 minutos com o
   app aberto (desligável nas configurações, onde também fica o botão manual).
 - **Descobertas** — artista fora do registro com **5 ou mais músicas
-  distintas** ouvidas aparece na aba **Descobertas** para você decidir se adiciona
-  (música avulsa não vira sugestão; ignorar é lembrado).
-- **Três abas com deslize** — **Bandas** (card grande "Continue de onde
-  parou" com a próxima faixa do álbum em andamento, mais a próxima faixa de
-  cada banda), **Troféus** (Sala de Troféus: Platinas em destaque,
-  próximo troféu e prateleira por banda) e **Descobertas**; deslize o dedo
-  ou toque na aba para trocar.
+  distintas** ouvidas aparece como seção no **Início** para você decidir se
+  adiciona (música avulsa não vira sugestão; ignorar é lembrado).
+- **Menu inferior** — **Início** (anel da coleção, card "Continue de onde
+  parou", Sala de Troféus resumida com medalha de Platina, próximo troféu e
+  Descobertas), **Bandas**, **Conquistas** (Sala de Troféus completa) e
+  **Perfil** (só estatísticas: músicas ouvidas no total pelo ListenBrainz,
+  faixas marcadas, gênero/banda/álbum/música mais ouvidos e progresso por
+  banda). Sem abas em cima; configurações ficam na engrenagem. Deslize o
+  dedo ou toque no menu para trocar, no visual roxo escuro e dourado.
+- **▶ Play por faixa** — cada música tem botão de play separado que abre a
+  busca banda + música no seu serviço (ArchiveTune por padrão; YouTube Music
+  ou Spotify em Configurações → Onde ouvir), sem marcar nada.
+- **Capas e discografia automáticas** — ao adicionar banda, álbum ou música
+  e na sincronização, o app completa capas, imagens e faixas faltantes e
+  álbuns novos (só lançamento posterior ao mais novo da banda entra sozinho;
+  homônimo de outro artista não entra; item removido à mão não volta).
 - **Backup** — exportar/importar o registro em JSON.
 - **Confirmações** — remover uma banda e apagar os dados pedem confirmação
   Sim/Não antes; em Configurações → Sobre você vê a versão e o resumo do
