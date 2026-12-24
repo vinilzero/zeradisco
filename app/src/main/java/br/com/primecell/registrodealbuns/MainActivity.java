@@ -1,0 +1,2119 @@
+package br.com.primecell.registrodealbuns;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+import android.widget.ImageView;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.view.animation.DecelerateInterpolator;
+import android.net.Uri;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.text.Normalizer;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * ZeraDisco — registro de discografias ouvidas.
+ * Bandas, álbuns e faixas ouvidas, com porcentagem, Disco de Ouro por
+ * álbum completo e Platina ao completar 100% da discografia de uma banda.
+ * Dados salvos localmente em JSON no armazenamento interno.
+ */
+public class MainActivity extends Activity {
+
+    // Paleta (tema escuro)
+    static final int BG = Color.parseColor("#0B0B10");
+    static final int CARD = Color.parseColor("#1A1A24");
+    static final int CARD2 = Color.parseColor("#23232F");
+    static final int TEXT = Color.parseColor("#F2F2F5");
+    static final int MUTED = Color.parseColor("#A7A7B5");
+    static final int ACCENT = Color.parseColor("#E8B33C");   // dourado do troféu
+    static final int GREEN = Color.parseColor("#3ECF6E");
+    static final int BLUE = Color.parseColor("#4D7CFE");
+
+    static class Track { String title; boolean heard; }
+    static class Album {
+        String title; int year; List<Track> tracks = new ArrayList<>(); String cover;
+        String trophyAt; // null=não conquistado; ""=conquistado (data desconhecida); senão data ISO
+    }
+    /** Artista detectado no ListenBrainz aguardando decisão (5+ músicas distintas). */
+    static class Detected {
+        String name; int count; long recentTs; long crossTs;
+        List<String> trackTitles = new ArrayList<>();
+    }
+    static class Band {
+        String name; List<Album> albums = new ArrayList<>();
+        String trophyAt; // data ISO da conquista, ou null
+        String image; // arquivo local da imagem da banda (opcional)
+    }
+
+    final List<Band> bands = new ArrayList<>();
+    final List<Detected> detected = new ArrayList<>();
+    final Set<String> ignoredArtists = new HashSet<>(); // normKey dos ignorados
+    boolean started; // já escolheu como começar
+    // navegação: 0=bandas 1=álbuns 2=faixas 3=troféus 4=configurações 5=detectadas
+    int screen = -2, curBand = -1, curAlbum = -1;
+    final List<int[]> navStack = new ArrayList<>(); // pilha p/ botão voltar
+    boolean backNav = false;
+    String lbUser = "", lastSync = "";
+    long lastSyncTs = 0; // epoch ms da última sincronização OK
+    String pendingImport = null;
+    static final int REQ_EXPORT = 41, REQ_IMPORT = 42;
+
+    // ---------- ciclo de vida ----------
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        load();
+        if (!started) { showWelcome(); return; }
+        showBands();
+        // Sincronização automática ao abrir: usuário salvo e última há +6h (ou nunca).
+        // Roda em segundo plano, sem travar a abertura; erro é silencioso.
+        if (!lbUser.isEmpty()
+                && (lastSyncTs == 0 || System.currentTimeMillis() - lastSyncTs > 6L * 3600 * 1000)) {
+            syncListenBrainz(lbUser, null, true);
+        }
+    }
+
+    /** Registra a tela atual na pilha antes de trocar (voltar = um nível por vez). */
+    void enterScreen(int next, int band, int album) {
+        if (!backNav && screen >= 0 && (screen != next || curBand != band || curAlbum != album))
+            navStack.add(new int[]{screen, curBand, curAlbum});
+        screen = next; curBand = band; curAlbum = album;
+    }
+
+    void refreshCurrent() {
+        backNav = true;
+        if (screen == 1 && curBand >= 0 && curBand < bands.size()) showAlbums(curBand);
+        else if (screen == 2 && curBand >= 0 && curBand < bands.size()
+                && curAlbum >= 0 && curAlbum < bands.get(curBand).albums.size())
+            showTracks(curBand, curAlbum);
+        else if (screen == 3) showTrophies();
+        else if (screen == 4) showSettings();
+        else if (screen == 5) showDetected();
+        else showBands();
+        backNav = false;
+    }
+
+    /** Voltar um nível (botão do celular e botões "Voltar" do app). */
+    void goBack() {
+        if (navStack.isEmpty()) { showBands(); return; }
+        int[] prev = navStack.remove(navStack.size() - 1);
+        backNav = true;
+        if (prev[0] == 1 && prev[1] >= 0 && prev[1] < bands.size()) showAlbums(prev[1]);
+        else if (prev[0] == 2 && prev[1] >= 0 && prev[1] < bands.size()
+                && prev[2] >= 0 && prev[2] < bands.get(prev[1]).albums.size())
+            showTracks(prev[1], prev[2]);
+        else if (prev[0] == 3) showTrophies();
+        else if (prev[0] == 4) showSettings();
+        else if (prev[0] == 5) showDetected();
+        else showBands();
+        backNav = false;
+    }
+
+    @Override public void onBackPressed() {
+        if (navStack.isEmpty()) super.onBackPressed();
+        else goBack();
+    }
+
+    // ---------- persistência ----------
+    File dataFile() { return new File(getFilesDir(), "registro.json"); }
+
+    void load() {
+        try {
+            File f = dataFile();
+            if (!f.exists()) { started = false; return; }
+            byte[] buf = new byte[(int) f.length()];
+            try (FileInputStream in = new FileInputStream(f)) { int r = in.read(buf); }
+            JSONObject root = new JSONObject(new String(buf, StandardCharsets.UTF_8));
+            started = root.optBoolean("started", false);
+            lbUser = root.optString("lbUser", "");
+            lastSync = root.optString("lastSync", "");
+            lastSyncTs = root.optLong("lastSyncTs", 0);
+            parseBands(root.optJSONArray("bands"));
+            parseDetected(root.optJSONArray("detected"));
+            ignoredArtists.clear();
+            JSONArray ign = root.optJSONArray("ignoredArtists");
+            if (ign != null) for (int i = 0; i < ign.length(); i++)
+                ignoredArtists.add(ign.optString(i));
+            migrateTrophies();
+        } catch (Exception e) { started = false; }
+    }
+
+    void parseBands(JSONArray arr) throws Exception {
+        bands.clear();
+        if (arr == null) return;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject bo = arr.getJSONObject(i);
+            Band band = new Band();
+            band.name = bo.optString("name");
+            band.trophyAt = bo.isNull("trophyAt") ? null : bo.optString("trophyAt", null);
+            band.image = bo.isNull("image") ? null : bo.optString("image", null);
+            JSONArray albums = bo.optJSONArray("albums");
+            if (albums != null) for (int j = 0; j < albums.length(); j++) {
+                JSONObject ao = albums.getJSONObject(j);
+                Album al = new Album();
+                al.title = ao.optString("title"); al.year = ao.optInt("year", 0);
+                al.cover = ao.isNull("cover") ? null : ao.optString("cover", null);
+                al.trophyAt = ao.isNull("trophyAt") ? null : ao.optString("trophyAt", null);
+                JSONArray tracks = ao.optJSONArray("tracks");
+                if (tracks != null) for (int k = 0; k < tracks.length(); k++) {
+                    JSONObject to = tracks.getJSONObject(k);
+                    Track t = new Track();
+                    t.title = to.optString("title"); t.heard = to.optBoolean("heard");
+                    al.tracks.add(t);
+                }
+                band.albums.add(al);
+            }
+            bands.add(band);
+        }
+    }
+
+    void parseDetected(JSONArray arr) {
+        detected.clear();
+        if (arr == null) return;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            Detected d = new Detected();
+            d.name = o.optString("name");
+            d.count = o.optInt("count", 0);
+            d.recentTs = o.optLong("recentTs", 0);
+            d.crossTs = o.optLong("crossTs", 0);
+            JSONArray tt = o.optJSONArray("tracks");
+            if (tt != null) for (int k = 0; k < tt.length(); k++)
+                d.trackTitles.add(tt.optString(k));
+            if (!d.name.isEmpty()) detected.add(d);
+        }
+    }
+
+    /** Álbuns/bandas já completos em dados antigos contam como conquistados (sem data). */
+    void migrateTrophies() {
+        for (Band b : bands) {
+            for (Album a : b.albums)
+                if (albumComplete(a) && a.trophyAt == null) a.trophyAt = "";
+            if (complete(b) && b.trophyAt == null) b.trophyAt = "";
+        }
+    }
+
+    void save() {
+        try {
+            JSONObject root = new JSONObject();
+            root.put("started", started);
+            root.put("lbUser", lbUser);
+            root.put("lastSync", lastSync);
+            root.put("lastSyncTs", lastSyncTs);
+            JSONArray det = new JSONArray();
+            for (Detected d : detected) {
+                JSONObject o = new JSONObject();
+                o.put("name", d.name); o.put("count", d.count);
+                o.put("recentTs", d.recentTs); o.put("crossTs", d.crossTs);
+                JSONArray tt = new JSONArray();
+                for (String t : d.trackTitles) tt.put(t);
+                o.put("tracks", tt); det.put(o);
+            }
+            root.put("detected", det);
+            JSONArray ign = new JSONArray();
+            for (String k : ignoredArtists) ign.put(k);
+            root.put("ignoredArtists", ign);
+            JSONArray arr = new JSONArray();
+            for (Band band : bands) {
+                JSONObject bo = new JSONObject();
+                bo.put("name", band.name);
+                bo.put("trophyAt", band.trophyAt == null ? JSONObject.NULL : band.trophyAt);
+                bo.put("image", band.image == null ? JSONObject.NULL : band.image);
+                JSONArray albums = new JSONArray();
+                for (Album al : band.albums) {
+                    JSONObject ao = new JSONObject();
+                    ao.put("title", al.title); ao.put("year", al.year);
+                    ao.put("cover", al.cover == null ? JSONObject.NULL : al.cover);
+                    ao.put("trophyAt", al.trophyAt == null ? JSONObject.NULL : al.trophyAt);
+                    JSONArray tracks = new JSONArray();
+                    for (Track t : al.tracks) {
+                        JSONObject to = new JSONObject();
+                        to.put("title", t.title); to.put("heard", t.heard);
+                        tracks.put(to);
+                    }
+                    ao.put("tracks", tracks); albums.put(ao);
+                }
+                bo.put("albums", albums); arr.put(bo);
+            }
+            root.put("bands", arr);
+            try (FileOutputStream out = new FileOutputStream(dataFile())) {
+                out.write(root.toString().getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Exception ignored) {}
+    }
+
+    // ---------- cálculos ----------
+    static int totalTracks(Band b) { int n = 0; for (Album a : b.albums) n += a.tracks.size(); return n; }
+    static int heardTracks(Band b) {
+        int n = 0; for (Album a : b.albums) for (Track t : a.tracks) if (t.heard) n++; return n;
+    }
+    static int heardTracks(Album a) { int n = 0; for (Track t : a.tracks) if (t.heard) n++; return n; }
+    static int pct(int heard, int total) { return total == 0 ? 0 : Math.round(100f * heard / total); }
+    static boolean complete(Band b) { return totalTracks(b) > 0 && heardTracks(b) == totalTracks(b); }
+    static boolean albumComplete(Album a) {
+        return !a.tracks.isEmpty() && heardTracks(a) == a.tracks.size();
+    }
+    static String todayIso() {
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+    }
+
+    /** Uma conquista para celebrar (Disco de Ouro ou Platina). */
+    static class Win { Band band; Album album; } // album==null => Platina
+
+    /**
+     * Confere conquistas após uma mudança manual. wasAlbum/wasBand dizem se já estava
+     * completo ANTES da mudança: só celebra na transição para 100%.
+     */
+    void checkTrophies(Band band, Album album, boolean wasAlbum, boolean wasBand) {
+        List<Win> wins = new ArrayList<>();
+        if (album != null) {
+            if (albumComplete(album)) {
+                if (album.trophyAt == null) {
+                    album.trophyAt = todayIso();
+                    if (!wasAlbum) { Win w = new Win(); w.band = band; w.album = album; wins.add(w); }
+                }
+            } else album.trophyAt = null;
+        }
+        if (complete(band)) {
+            if (band.trophyAt == null) {
+                band.trophyAt = todayIso();
+                if (!wasBand) { Win w = new Win(); w.band = band; wins.add(w); }
+            }
+        } else band.trophyAt = null;
+        save();
+        celebrate(wins);
+    }
+
+    /** Compat: mudanças estruturais (adicionar/excluir) sem celebração indevida. */
+    void checkTrophy(Band band) {
+        for (Album a : band.albums) {
+            if (albumComplete(a)) { if (a.trophyAt == null) a.trophyAt = ""; }
+            else a.trophyAt = null;
+        }
+        if (complete(band)) { if (band.trophyAt == null) band.trophyAt = ""; }
+        else band.trophyAt = null;
+        save();
+    }
+
+    /** Mostra as celebrações em sequência (Discos de Ouro primeiro, Platina por último). */
+    void celebrate(List<Win> wins) {
+        if (wins.isEmpty()) return;
+        List<Win> albumWins = new ArrayList<>(), masterWins = new ArrayList<>();
+        for (Win w : wins) (w.album == null ? masterWins : albumWins).add(w);
+        List<Runnable> queue = new ArrayList<>();
+        if (albumWins.size() > 6) {
+            StringBuilder names = new StringBuilder();
+            for (Win w : albumWins) names.append("• ").append(w.album.title)
+                    .append(" (").append(w.band.name).append(")\n");
+            queue.add(() -> showCelebration(null, null,
+                    albumWins.size() + " álbuns completados!",
+                    names.toString().trim(), null));
+        } else {
+            for (Win w : albumWins) {
+                final Win fw = w;
+                queue.add(() -> showCelebration(fw.band, fw.album,
+                        "Disco de Ouro conquistado!",
+                        fw.album.title + " — " + fw.band.name, fw.album.trophyAt));
+            }
+        }
+        for (Win w : masterWins) {
+            final Win fw = w;
+            queue.add(() -> showCelebration(fw.band, null,
+                    "💿 PLATINA!",
+                    "Discografia completa: " + fw.band.name, fw.band.trophyAt));
+        }
+        runCelebrationQueue(queue, 0);
+    }
+
+    void runCelebrationQueue(List<Runnable> queue, int idx) {
+        if (idx >= queue.size()) return;
+        celebrationNext = () -> runCelebrationQueue(queue, idx + 1);
+        queue.get(idx).run();
+    }
+    Runnable celebrationNext = null;
+
+    // ---------- componentes ----------
+    int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+    LinearLayout rootLayout() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(BG);
+        root.setPadding(dp(16), dp(20), dp(16), dp(24));
+        return root;
+    }
+
+    ScrollView scroll(View content) {
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(BG);
+        sv.addView(content);
+        return sv;
+    }
+
+    TextView text(String s, int sp, int color, boolean bold) {
+        TextView tv = new TextView(this);
+        tv.setText(s); tv.setTextSize(sp); tv.setTextColor(color);
+        if (bold) tv.setTypeface(Typeface.DEFAULT_BOLD);
+        return tv;
+    }
+
+    GradientDrawable rounded(int color, int radiusDp) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color); g.setCornerRadius(dp(radiusDp));
+        return g;
+    }
+
+    LinearLayout card() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(rounded(CARD, 16));
+        c.setPadding(dp(16), dp(14), dp(16), dp(14));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(12);
+        c.setLayoutParams(lp);
+        return c;
+    }
+
+    ProgressBar bar(int percent, int color) {
+        ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        pb.setMax(100); pb.setProgress(percent);
+        pb.getProgressDrawable().setColorFilter(color, android.graphics.PorterDuff.Mode.SRC_IN);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(8));
+        lp.topMargin = dp(8);
+        pb.setLayoutParams(lp);
+        return pb;
+    }
+
+    Button button(String label, int bg, int fg) {
+        Button btn = new Button(this);
+        btn.setText(label); btn.setTextColor(fg); btn.setTextSize(16);
+        btn.setTypeface(Typeface.DEFAULT_BOLD);
+        btn.setBackground(rounded(bg, 14));
+        btn.setAllCaps(false);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(54));
+        lp.topMargin = dp(10);
+        btn.setLayoutParams(lp);
+        return btn;
+    }
+
+    TextView header(String title, String subtitle) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(text(title, 26, TEXT, true));
+        if (subtitle != null) {
+            TextView st = text(subtitle, 14, MUTED, false);
+            st.setPadding(0, dp(4), 0, dp(14));
+            box.addView(st);
+        }
+        // devolve como view única via tag no chamador — aqui só o título é usado
+        return (TextView) box.getChildAt(0);
+    }
+
+    LinearLayout headerBox(String title, String subtitle) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(text(title, 26, TEXT, true));
+        if (subtitle != null) {
+            TextView st = text(subtitle, 14, MUTED, false);
+            st.setPadding(0, dp(4), 0, dp(14));
+            box.addView(st);
+        } else {
+            box.setPadding(0, 0, 0, dp(14));
+        }
+        return box;
+    }
+
+    // ---------- telas ----------
+    void showWelcome() {
+        screen = -1; navStack.clear();
+        LinearLayout root = rootLayout();
+        root.setGravity(Gravity.CENTER_VERTICAL);
+        TextView trophy = text("🏆", 64, ACCENT, false);
+        trophy.setGravity(Gravity.CENTER);
+        root.addView(trophy);
+        TextView title = text("ZeraDisco", 30, TEXT, true);
+        title.setGravity(Gravity.CENTER); title.setPadding(0, dp(12), 0, dp(6));
+        root.addView(title);
+        TextView sub = text("Registre os álbuns que você já ouviu, acompanhe a porcentagem "
+                + "de cada banda e ganhe um troféu ao completar a discografia.",
+                15, MUTED, false);
+        sub.setGravity(Gravity.CENTER); sub.setPadding(dp(8), 0, dp(8), dp(20));
+        root.addView(sub);
+
+        Button exemplo = button("Usar registro de exemplo", ACCENT, Color.BLACK);
+        exemplo.setOnClickListener(v -> {
+            try {
+                JSONObject seed = new JSONObject(SeedData.JSON);
+                parseBands(seed.optJSONArray("bands"));
+                // Álbuns/discografias já completos no exemplo entram conquistados
+                for (Band b : bands) {
+                    for (Album a : b.albums)
+                        if (albumComplete(a)) a.trophyAt = todayIso();
+                    if (complete(b)) b.trophyAt = todayIso();
+                }
+            } catch (Exception ignored) {}
+            started = true; save(); showBands();
+        });
+        root.addView(exemplo);
+
+        Button zero = button("Começar do zero", CARD2, TEXT);
+        zero.setOnClickListener(v -> { bands.clear(); started = true; save(); showBands(); });
+        root.addView(zero);
+
+        TextView note = text("O registro de exemplo é opcional. "
+                + "\"Começar do zero\" abre o aplicativo limpo.",
+                13, MUTED, false);
+        note.setGravity(Gravity.CENTER); note.setPadding(dp(8), dp(16), dp(8), 0);
+        root.addView(note);
+        setContentView(scroll(root));
+    }
+
+    void showBands() {
+        enterScreen(0, -1, -1);
+        LinearLayout root = rootLayout();
+        int trophies = 0; for (Band b : bands) if (b.trophyAt != null) trophies++;
+        int albumTrophies = 0;
+        for (Band b : bands) for (Album a : b.albums) if (a.trophyAt != null) albumTrophies++;
+        LinearLayout headRow = new LinearLayout(this);
+        headRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout headCol = new LinearLayout(this);
+        headCol.setOrientation(LinearLayout.VERTICAL);
+        headCol.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        headCol.addView(text("💿 ZeraDisco", 26, TEXT, true));
+        TextView headSub = text(bands.size() + (bands.size() == 1 ? " banda" : " bandas") + " • "
+                + trophies + (trophies == 1 ? " platina" : " platinas") + " • "
+                + albumTrophies + (albumTrophies == 1 ? " disco de ouro" : " discos de ouro"),
+                14, MUTED, false);
+        headSub.setPadding(0, dp(4), 0, 0);
+        headCol.addView(headSub);
+        headRow.addView(headCol);
+        TextView gear = text("⚙", 30, MUTED, false);
+        gear.setPadding(dp(10), dp(2), dp(2), dp(2));
+        gear.setContentDescription("Configurações");
+        gear.setOnClickListener(v -> showSettings());
+        headRow.addView(gear);
+        headRow.setPadding(0, 0, 0, dp(14));
+        root.addView(headRow);
+
+        if (bands.isEmpty()) {
+            root.addView(text("Nenhuma banda ainda. Toque em \"Adicionar banda\" para começar.",
+                    15, MUTED, false));
+        }
+        for (int i = 0; i < bands.size(); i++) {
+            final int idx = i; Band b = bands.get(i);
+            int total = totalTracks(b), heard = heardTracks(b), p = pct(heard, total);
+            LinearLayout c = card();
+            LinearLayout topRow = new LinearLayout(this);
+            topRow.setGravity(Gravity.CENTER_VERTICAL);
+            topRow.addView(coverView(b.image, "band__" + slug(b.name) + ".jpg", b.name, 56));
+            LinearLayout infoCol = new LinearLayout(this);
+            infoCol.setOrientation(LinearLayout.VERTICAL);
+            infoCol.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            LinearLayout row = new LinearLayout(this);
+            TextView name = text((b.trophyAt != null ? "🏆 " : "") + b.name, 19, TEXT, true);
+            name.setMaxLines(2); // nomes longos (Avenged Sevenfold) quebram em 2 linhas
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            name.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            row.addView(name);
+            row.addView(text(p + "%", 19, p == 100 ? ACCENT : BLUE, true));
+            infoCol.addView(row);
+            infoCol.addView(text(b.albums.size() + " álbuns • " + heard + " de " + total + " faixas ouvidas",
+                    13, MUTED, false));
+            topRow.addView(infoCol);
+            c.addView(topRow);
+            c.addView(bar(p, p == 100 ? ACCENT : BLUE));
+            c.setOnClickListener(v -> showAlbums(idx));
+            c.setOnLongClickListener(v -> { confirmDeleteBand(idx); return true; });
+            root.addView(c);
+        }
+
+        Button add = button("+ Adicionar banda", BLUE, Color.WHITE);
+        add.setOnClickListener(v -> chooseAddBand());
+        root.addView(add);
+
+        Button tro = button("🏆 Meus troféus", CARD2, ACCENT);
+        tro.setOnClickListener(v -> showTrophies());
+        root.addView(tro);
+
+        Button det = button("🎧 Detectadas (" + detected.size() + ")",
+                detected.isEmpty() ? CARD2 : ACCENT,
+                detected.isEmpty() ? TEXT : Color.BLACK);
+        det.setOnClickListener(v -> showDetected());
+        root.addView(det);
+
+        TextView hint = text("Toque numa banda para abrir os álbuns. Segure o dedo para excluir.",
+                12, MUTED, false);
+        hint.setPadding(0, dp(14), 0, 0);
+        root.addView(hint);
+        setContentView(scroll(root));
+    }
+
+    void showAlbums(int bandIdx) {
+        enterScreen(1, bandIdx, -1);
+        Band b = bands.get(bandIdx);
+        LinearLayout root = rootLayout();
+        int p = pct(heardTracks(b), totalTracks(b));
+        root.addView(headerBox((b.trophyAt != null ? "🏆 " : "") + b.name,
+                p + "% da discografia ouvida • " + b.albums.size() + " álbuns"));
+
+        if (b.albums.isEmpty())
+            root.addView(text("Nenhum álbum ainda. Adicione o primeiro abaixo.", 15, MUTED, false));
+
+        for (int i = 0; i < b.albums.size(); i++) {
+            final int idx = i; Album a = b.albums.get(i);
+            int heard = heardTracks(a), total = a.tracks.size(), ap = pct(heard, total);
+            LinearLayout c = card();
+            LinearLayout topRow = new LinearLayout(this);
+            topRow.setGravity(Gravity.CENTER_VERTICAL);
+            topRow.addView(coverView(a.cover, slug(b.name) + "__" + slug(a.title) + ".jpg", a.title, 64));
+            LinearLayout infoCol = new LinearLayout(this);
+            infoCol.setOrientation(LinearLayout.VERTICAL);
+            infoCol.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            LinearLayout row = new LinearLayout(this);
+            TextView name = text((a.trophyAt != null ? "🏆 " : ap == 100 && total > 0 ? "✅ " : "")
+                    + a.title + (a.year > 0 ? " (" + a.year + ")" : ""), 17, TEXT, true);
+            name.setMaxLines(2);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            name.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            row.addView(name);
+            row.addView(text(ap + "%", 17, ap == 100 ? GREEN : BLUE, true));
+            infoCol.addView(row);
+            String detail = heard + " de " + total + " faixas";
+            if (ap < 100) {
+                for (Track t : a.tracks) if (!t.heard) { detail += " • próxima: " + t.title; break; }
+            }
+            infoCol.addView(text(detail, 13, MUTED, false));
+            topRow.addView(infoCol);
+            c.addView(topRow);
+            c.addView(bar(ap, ap == 100 ? GREEN : BLUE));
+            c.setOnClickListener(v -> showTracks(bandIdx, idx));
+            c.setOnLongClickListener(v -> { confirmDeleteAlbum(bandIdx, idx); return true; });
+            root.addView(c);
+        }
+
+        Button add = button("+ Adicionar álbum", BLUE, Color.WHITE);
+        add.setOnClickListener(v -> promptAlbum(bandIdx));
+        root.addView(add);
+
+        Button back = button("← Voltar às bandas", CARD2, TEXT);
+        back.setOnClickListener(v -> goBack());
+        root.addView(back);
+        setContentView(scroll(root));
+    }
+
+    void showTracks(int bandIdx, int albumIdx) {
+        enterScreen(2, bandIdx, albumIdx);
+        Band b = bands.get(bandIdx); Album a = b.albums.get(albumIdx);
+        LinearLayout root = rootLayout();
+        int heard = heardTracks(a), total = a.tracks.size();
+        LinearLayout coverRow = new LinearLayout(this);
+        coverRow.setGravity(Gravity.CENTER_HORIZONTAL);
+        coverRow.setPadding(0, 0, 0, dp(12));
+        coverRow.addView(coverView(a.cover, slug(b.name) + "__" + slug(a.title) + ".jpg", a.title, 150));
+        root.addView(coverRow);
+        root.addView(headerBox(a.title,
+                b.name + (a.year > 0 ? " • " + a.year : "") + " • " + heard + " de " + total
+                        + " faixas (" + pct(heard, total) + "%)"));
+
+        for (int i = 0; i < a.tracks.size(); i++) {
+            final int idx = i; Track t = a.tracks.get(i);
+            LinearLayout c = card();
+            c.setPadding(dp(10), dp(6), dp(16), dp(6));
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            CheckBox cb = new CheckBox(this);
+            cb.setChecked(t.heard);
+            cb.setButtonTintList(android.content.res.ColorStateList.valueOf(GREEN));
+            cb.setOnCheckedChangeListener((v, checked) -> {
+                boolean wasAlbum = albumComplete(a), wasBand = complete(b);
+                t.heard = checked; save();
+                showTracks(bandIdx, albumIdx);
+                checkTrophies(b, a, wasAlbum, wasBand);
+            });
+            row.addView(cb);
+            TextView name = text((idx + 1) + ". " + t.title, 16,
+                    t.heard ? MUTED : TEXT, false);
+            name.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            row.addView(name);
+            c.addView(row);
+            c.setOnClickListener(v -> cb.setChecked(!cb.isChecked()));
+            c.setOnLongClickListener(v -> { confirmDeleteTrack(bandIdx, albumIdx, idx); return true; });
+            root.addView(c);
+        }
+
+        boolean allHeard = total > 0 && heard == total;
+        Button markAll = button(allHeard ? "Desmarcar álbum inteiro" : "✅ Marcar álbum inteiro como ouvido",
+                allHeard ? CARD2 : GREEN, allHeard ? TEXT : Color.BLACK);
+        markAll.setOnClickListener(v -> {
+            boolean wasAlbum = albumComplete(a), wasBand = complete(b);
+            for (Track t : a.tracks) t.heard = !allHeard;
+            save();
+            showTracks(bandIdx, albumIdx);
+            checkTrophies(b, a, wasAlbum, wasBand);
+        });
+        root.addView(markAll);
+
+        Button add = button("+ Adicionar faixa", BLUE, Color.WHITE);
+        add.setOnClickListener(v -> promptText("Nova faixa", "Nome da faixa", name -> {
+            Track t = new Track(); t.title = name; a.tracks.add(t);
+            save(); checkTrophy(b); showTracks(bandIdx, albumIdx);
+        }));
+        root.addView(add);
+
+        Button back = button("← Voltar aos álbuns", CARD2, TEXT);
+        back.setOnClickListener(v -> goBack());
+        root.addView(back);
+        setContentView(scroll(root));
+    }
+
+    void showTrophies() {
+        enterScreen(3, -1, -1);
+        LinearLayout root = rootLayout();
+        int masters = 0, albumGot = 0, albumTotal = 0;
+        for (Band b : bands) {
+            if (b.trophyAt != null) masters++;
+            for (Album a : b.albums) { albumTotal++; if (a.trophyAt != null) albumGot++; }
+        }
+        root.addView(headerBox("🏆 Troféus",
+                masters + " de " + bands.size() + " platinas • " + albumGot + " de " + albumTotal
+                        + " discos de ouro\nToque num troféu conquistado para rever a celebração."));
+
+        if (bands.isEmpty())
+            root.addView(text("Adicione uma banda e complete álbuns para ganhar os primeiros troféus.",
+                    15, MUTED, false));
+
+        if (!bands.isEmpty()) root.addView(text("💿 Platina — discografia completa",
+                17, ACCENT, true));
+        for (Band b : bands) {
+            boolean has = b.trophyAt != null;
+            int p = pct(heardTracks(b), totalTracks(b));
+            int remaining = totalTracks(b) - heardTracks(b);
+            LinearLayout c = card();
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            TextView icon = text(has ? "🏆" : "🔒", 34, has ? ACCENT : MUTED, false);
+            icon.setPadding(0, 0, dp(14), 0);
+            row.addView(icon);
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            TextView nm = text("Platina: " + b.name, 16, has ? TEXT : MUTED, true);
+            nm.setMaxLines(2);
+            col.addView(nm);
+            col.addView(text(has
+                    ? (b.trophyAt.isEmpty() ? "Conquistado 🎉"
+                            : "Conquistado em " + formatDate(b.trophyAt) + " 🎉")
+                    : "Progresso: " + p + "% • faltam " + remaining
+                            + (remaining == 1 ? " faixa" : " faixas"), 13, MUTED, false));
+            row.addView(col);
+            c.addView(row);
+            c.addView(bar(p, has ? ACCENT : BLUE));
+            if (has) c.setOnClickListener(v -> showCelebration(b, null,
+                    "💿 PLATINA!", "Discografia completa: " + b.name, b.trophyAt));
+            root.addView(c);
+        }
+
+        if (!bands.isEmpty()) {
+            TextView sec = text("🥇 Discos de Ouro", 17, ACCENT, true);
+            sec.setPadding(0, dp(10), 0, dp(10));
+            root.addView(sec);
+        }
+        for (Band b : bands) {
+            TextView bandHead = text(b.name, 15, TEXT, true);
+            bandHead.setMaxLines(2);
+            bandHead.setPadding(0, dp(4), 0, dp(8));
+            root.addView(bandHead);
+            for (Album a : b.albums) {
+                boolean has = a.trophyAt != null;
+                int heard = heardTracks(a), total = a.tracks.size();
+                int p = pct(heard, total);
+                LinearLayout c = card();
+                LinearLayout row = new LinearLayout(this);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.addView(coverView(a.cover, slug(b.name) + "__" + slug(a.title) + ".jpg",
+                        a.title, 48));
+                LinearLayout col = new LinearLayout(this);
+                col.setOrientation(LinearLayout.VERTICAL);
+                col.setLayoutParams(new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                TextView nm = text((has ? "🏆 " : "🔒 ") + a.title
+                        + (a.year > 0 ? " (" + a.year + ")" : ""), 15, has ? TEXT : MUTED, true);
+                nm.setMaxLines(2);
+                col.addView(nm);
+                col.addView(text(has
+                        ? (a.trophyAt.isEmpty() ? "Conquistado 🎉"
+                                : "Conquistado em " + formatDate(a.trophyAt) + " 🎉")
+                        : heard + " de " + total + " faixas • " + p + "%", 13, MUTED, false));
+                row.addView(col);
+                c.addView(row);
+                c.addView(bar(p, has ? ACCENT : BLUE));
+                if (has) c.setOnClickListener(v -> showCelebration(b, a,
+                        "Disco de Ouro conquistado!", a.title + " — " + b.name, a.trophyAt));
+                root.addView(c);
+            }
+        }
+
+        Button back = button("← Voltar", CARD2, TEXT);
+        back.setOnClickListener(v -> goBack());
+        root.addView(back);
+        setContentView(scroll(root));
+    }
+
+    /** Aba de bandas detectadas no ListenBrainz (5+ músicas distintas, fora do registro). */
+    void showDetected() {
+        enterScreen(5, -1, -1);
+        LinearLayout root = rootLayout();
+        root.addView(headerBox("🎧 Bandas detectadas",
+                "Artistas fora do registro com 5 ou mais músicas ouvidas no ListenBrainz. "
+                        + "Músicas avulsas não aparecem aqui."));
+
+        if (detected.isEmpty()) {
+            root.addView(text(lbUser.isEmpty()
+                    ? "Conecte seu usuário do ListenBrainz nas Configurações (⚙) e sincronize: "
+                            + "bandas novas que você ouvir bastante aparecem aqui para você decidir."
+                    : "Nenhuma banda nova detectada por enquanto. Continue ouvindo: quando um "
+                            + "artista fora do registro passar de 5 músicas ouvidas, ele aparece "
+                            + "aqui após a sincronização.", 15, MUTED, false));
+        }
+        for (Detected d : new ArrayList<>(detected)) {
+            LinearLayout c = card();
+            TextView nm = text(d.name, 19, TEXT, true);
+            nm.setMaxLines(2);
+            c.addView(nm);
+            String when = d.recentTs > 0 ? " • última ouvida em " + formatDate(
+                    new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(d.recentTs * 1000)))
+                    : "";
+            c.addView(text(d.count + " músicas ouvidas" + when, 13, MUTED, false));
+            if (!d.trackTitles.isEmpty()) {
+                StringBuilder sample = new StringBuilder();
+                for (int i = 0; i < Math.min(5, d.trackTitles.size()); i++) {
+                    if (i > 0) sample.append(" • ");
+                    sample.append(d.trackTitles.get(i));
+                }
+                if (d.trackTitles.size() > 5) sample.append("…");
+                TextView sm = text(sample.toString(), 13, MUTED, false);
+                sm.setPadding(0, dp(4), 0, 0);
+                c.addView(sm);
+            }
+            LinearLayout btnRow = new LinearLayout(this);
+            Button add = button("➕ Adicionar", ACCENT, Color.BLACK);
+            add.setLayoutParams(new LinearLayout.LayoutParams(0, dp(50), 1));
+            add.setOnClickListener(v -> acceptDetected(d));
+            btnRow.addView(add);
+            Button ign = button("Ignorar", CARD2, TEXT);
+            LinearLayout.LayoutParams ignLp = new LinearLayout.LayoutParams(0, dp(50), 1);
+            ignLp.leftMargin = dp(10); ignLp.topMargin = dp(10);
+            ign.setLayoutParams(ignLp);
+            ign.setOnClickListener(v -> {
+                ignoredArtists.add(normKey(d.name));
+                detected.remove(d);
+                save();
+                Toast.makeText(this, "\"" + d.name + "\" ignorada: não será sugerida de novo.",
+                        Toast.LENGTH_LONG).show();
+                refreshCurrent();
+            });
+            btnRow.addView(ign);
+            c.addView(btnRow);
+            root.addView(c);
+        }
+
+        Button back = button("← Voltar", CARD2, TEXT);
+        back.setOnClickListener(v -> goBack());
+        root.addView(back);
+        setContentView(scroll(root));
+    }
+
+    /** Aceitar uma detectada: busca a banda certa (nome exato) e importa marcando o ouvido. */
+    void acceptDetected(Detected d) {
+        for (Band b : bands) {
+            if (normKey(b.name).equals(normKey(d.name))) {
+                detected.remove(d); save();
+                Toast.makeText(this, "\"" + d.name + "\" já está no seu registro.",
+                        Toast.LENGTH_LONG).show();
+                refreshCurrent();
+                return;
+            }
+        }
+        TextView[] msg = new TextView[1];
+        AlertDialog prog = progressDialog("Procurando " + d.name, msg);
+        new Thread(() -> {
+            ArtistHit hit = null;
+            try {
+                for (ArtistHit h : searchArtistsMb(d.name))
+                    if (normKey(h.name).equals(normKey(d.name))) { hit = h; break; }
+            } catch (Exception ignored) {}
+            if (hit == null) {
+                try {
+                    for (ArtistHit h : searchArtistsItunes(d.name))
+                        if (normKey(h.name).equals(normKey(d.name))) { hit = h; break; }
+                } catch (Exception ignored) {}
+            }
+            final ArtistHit found = hit;
+            runOnUiThread(() -> {
+                prog.dismiss();
+                if (found == null) {
+                    AlertDialog dlg = new AlertDialog.Builder(this,
+                            android.R.style.Theme_Material_Dialog_Alert)
+                            .setTitle("Não encontrei a banda")
+                            .setMessage("Não achei \"" + d.name + "\" com esse nome exato nas APIs "
+                                    + "de música (rede ou grafia diferente). Você pode adicioná-la "
+                                    + "pela busca manual em \"+ Adicionar banda\".")
+                            .setPositiveButton("Entendi", null).create();
+                    dlg.show(); styleDialog(dlg);
+                    return;
+                }
+                importBandFlow(found, d);
+            });
+        }).start();
+    }
+
+    String formatDate(String iso) {
+        try {
+            Date d = new SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(iso);
+            return new SimpleDateFormat("dd/MM/yyyy", new Locale("pt", "BR")).format(d);
+        } catch (Exception e) { return iso; }
+    }
+
+    /** Celebração elaborada estilo PlayStation: troféu dourado, raios e confete. */
+    void showCelebration(Band band, Album album, String headline, String detail, String dateIso) {
+        boolean master = album == null && band != null;
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+        ConfettiView confetti = new ConfettiView(this);
+        frame.addView(confetti, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(dp(24), dp(28), dp(24), dp(16));
+
+        if (album != null && band != null) {
+            LinearLayout coverRow = new LinearLayout(this);
+            coverRow.setGravity(Gravity.CENTER_HORIZONTAL);
+            coverRow.addView(coverView(album.cover,
+                    slug(band.name) + "__" + slug(album.title) + ".jpg", album.title, 110));
+            box.addView(coverRow);
+        } else if (band != null) {
+            LinearLayout coverRow = new LinearLayout(this);
+            coverRow.setGravity(Gravity.CENTER_HORIZONTAL);
+            coverRow.addView(coverView(band.image, "band__" + slug(band.name) + ".jpg",
+                    band.name, 110));
+            box.addView(coverRow);
+        }
+        TextView icon = text("🏆", master ? 84 : 64, ACCENT, false);
+        icon.setGravity(Gravity.CENTER);
+        box.addView(icon);
+        TextView t1 = text(headline, master ? 24 : 20, ACCENT, true);
+        t1.setGravity(Gravity.CENTER); t1.setPadding(0, dp(8), 0, dp(2));
+        box.addView(t1);
+        TextView t2 = text(detail, 17, TEXT, true);
+        t2.setGravity(Gravity.CENTER);
+        box.addView(t2);
+        String sub = master
+                ? "Você ouviu 100% da discografia. Isso é para poucos! 🎉"
+                : "Álbum 100% ouvido. Parabéns! 🎉";
+        if (dateIso != null && !dateIso.isEmpty())
+            sub += "\nConquistado em " + formatDate(dateIso);
+        TextView t3 = text(sub, 14, MUTED, false);
+        t3.setGravity(Gravity.CENTER); t3.setPadding(0, dp(6), 0, 0);
+        box.addView(t3);
+        frame.addView(box);
+
+        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setView(frame)
+                .setPositiveButton(master ? "Demais! 🏆🎉" : "Boa! 🎉", null)
+                .create();
+        dialog.setOnDismissListener(d -> {
+            Runnable next = celebrationNext; celebrationNext = null;
+            if (next != null) next.run();
+        });
+        dialog.show();
+        if (dialog.getWindow() != null)
+            dialog.getWindow().setBackgroundDrawable(rounded(CARD, 20));
+        Button ok = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (ok != null) ok.setTextColor(ACCENT);
+        // troféu surgindo com escala + balanço, confete caindo
+        icon.setScaleX(0.2f); icon.setScaleY(0.2f); icon.setAlpha(0f);
+        icon.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(650)
+                .setInterpolator(new DecelerateInterpolator()).start();
+        ObjectAnimator swing = ObjectAnimator.ofFloat(icon, "rotation", -8f, 8f, -5f, 5f, 0f);
+        swing.setDuration(1100); swing.setStartDelay(500); swing.start();
+        confetti.start();
+    }
+
+    /** Confete + raios dourados desenhados por código (sem biblioteca). */
+    class ConfettiView extends View {
+        final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final int[] colors = {ACCENT, GREEN, BLUE,
+                Color.parseColor("#FF5C8A"), Color.parseColor("#B388FF"), TEXT};
+        float progress = 0f;
+        ConfettiView(android.content.Context c) { super(c); }
+        void start() {
+            ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
+            anim.setDuration(2600);
+            anim.addUpdateListener(a -> { progress = (float) a.getAnimatedValue(); invalidate(); });
+            anim.start();
+        }
+        float rnd(int seed) { // pseudo-aleatório estável por peça
+            float x = (float) Math.sin(seed * 127.1) * 43758.5453f;
+            return x - (float) Math.floor(x);
+        }
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth(), h = getHeight();
+            if (w == 0 || h == 0) return;
+            // raios dourados atrás do troféu
+            paint.setColor(ACCENT);
+            float cx = w / 2f, cy = h * 0.34f;
+            for (int i = 0; i < 12; i++) {
+                double ang = Math.PI * 2 * i / 12 + progress * 0.6;
+                float r1 = dp(56), r2 = dp(56) + dp(46) * (0.4f + 0.6f * progress);
+                paint.setAlpha((int) (90 * (1f - progress * 0.5f)));
+                paint.setStrokeWidth(dp(5));
+                canvas.drawLine(cx + (float) Math.cos(ang) * r1, cy + (float) Math.sin(ang) * r1,
+                        cx + (float) Math.cos(ang) * r2, cy + (float) Math.sin(ang) * r2, paint);
+            }
+            // confete caindo
+            for (int i = 0; i < 90; i++) {
+                float x0 = rnd(i) * w;
+                float speed = 0.55f + rnd(i + 500) * 0.7f;
+                float y = ((rnd(i + 1000) + progress * speed) % 1.15f) * h;
+                float sway = (float) Math.sin(progress * 9 + i) * dp(10);
+                paint.setColor(colors[i % colors.length]);
+                paint.setAlpha(230);
+                float size = dp(4) + rnd(i + 2000) * dp(5);
+                canvas.save();
+                canvas.translate(x0 + sway, y);
+                canvas.rotate(progress * 540 + i * 37);
+                canvas.drawRect(-size / 2, -size / 4, size / 2, size / 4, paint);
+                canvas.restore();
+            }
+            paint.setAlpha(255);
+        }
+    }
+
+    // ---------- diálogos ----------
+    interface OnText { void accept(String value); }
+
+    void promptText(String title, String hint, OnText onText) {
+        EditText input = new EditText(this);
+        input.setHint(hint); input.setTextColor(TEXT); input.setHintTextColor(MUTED);
+        input.setSingleLine(true);
+        AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle(title).setView(input)
+                .setPositiveButton("Adicionar", (dlg, w) -> {
+                    String v = input.getText().toString().trim();
+                    if (!v.isEmpty()) onText.accept(v);
+                })
+                .setNegativeButton("Cancelar", null).create();
+        d.show();
+        styleDialog(d);
+    }
+
+    void promptAlbum(int bandIdx) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        EditText title = new EditText(this);
+        title.setHint("Nome do álbum"); title.setTextColor(TEXT); title.setHintTextColor(MUTED);
+        box.addView(title);
+        EditText year = new EditText(this);
+        year.setHint("Ano (opcional)"); year.setTextColor(TEXT); year.setHintTextColor(MUTED);
+        year.setInputType(InputType.TYPE_CLASS_NUMBER);
+        box.addView(year);
+        EditText tracks = new EditText(this);
+        tracks.setHint("Faixas, uma por linha (opcional)");
+        tracks.setTextColor(TEXT); tracks.setHintTextColor(MUTED);
+        tracks.setMinLines(3);
+        box.addView(tracks);
+
+        AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Novo álbum").setView(box)
+                .setPositiveButton("Adicionar", (dlg, w) -> {
+                    String name = title.getText().toString().trim();
+                    if (name.isEmpty()) return;
+                    Album a = new Album(); a.title = name;
+                    try { a.year = Integer.parseInt(year.getText().toString().trim()); }
+                    catch (Exception ignored) { a.year = 0; }
+                    for (String line : tracks.getText().toString().split("\n")) {
+                        String s = line.trim();
+                        if (!s.isEmpty()) { Track t = new Track(); t.title = s; a.tracks.add(t); }
+                    }
+                    bands.get(bandIdx).albums.add(a);
+                    save(); checkTrophy(bands.get(bandIdx)); showAlbums(bandIdx);
+                })
+                .setNegativeButton("Cancelar", null).create();
+        d.show();
+        styleDialog(d);
+    }
+
+    void styleDialog(AlertDialog d) {
+        if (d.getWindow() != null) d.getWindow().setBackgroundDrawable(rounded(CARD, 16));
+        Button pos = d.getButton(AlertDialog.BUTTON_POSITIVE);
+        Button neg = d.getButton(AlertDialog.BUTTON_NEGATIVE);
+        if (pos != null) pos.setTextColor(ACCENT);
+        if (neg != null) neg.setTextColor(MUTED);
+    }
+
+    void confirmDeleteBand(int idx) {
+        Band b = bands.get(idx);
+        AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Excluir banda?")
+                .setMessage("Excluir \"" + b.name + "\" e todo o registro dela?")
+                .setPositiveButton("Excluir", (dlg, w) -> { bands.remove(idx); save(); showBands(); })
+                .setNegativeButton("Cancelar", null).create();
+        d.show(); styleDialog(d);
+    }
+
+    void confirmDeleteAlbum(int bandIdx, int albumIdx) {
+        Album a = bands.get(bandIdx).albums.get(albumIdx);
+        AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Excluir álbum?")
+                .setMessage("Excluir \"" + a.title + "\"?")
+                .setPositiveButton("Excluir", (dlg, w) -> {
+                    bands.get(bandIdx).albums.remove(albumIdx);
+                    save(); checkTrophy(bands.get(bandIdx)); showAlbums(bandIdx);
+                })
+                .setNegativeButton("Cancelar", null).create();
+        d.show(); styleDialog(d);
+    }
+
+    void confirmDeleteTrack(int bandIdx, int albumIdx, int trackIdx) {
+        Track t = bands.get(bandIdx).albums.get(albumIdx).tracks.get(trackIdx);
+        AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Excluir faixa?")
+                .setMessage("Excluir \"" + t.title + "\"?")
+                .setPositiveButton("Excluir", (dlg, w) -> {
+                    bands.get(bandIdx).albums.get(albumIdx).tracks.remove(trackIdx);
+                    save(); checkTrophy(bands.get(bandIdx)); showTracks(bandIdx, albumIdx);
+                })
+                .setNegativeButton("Cancelar", null).create();
+        d.show(); styleDialog(d);
+    }
+
+    // ---------- capas ----------
+    static String slug(String s) {
+        String n = Normalizer.normalize(s == null ? "" : s, Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "").toLowerCase(Locale.US);
+        return n.replaceAll("[^a-z0-9]+", "_").replaceAll("^_+|_+$", "");
+    }
+
+    View coverView(String localFile, String asset, String title, int sizeDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp));
+        lp.rightMargin = dp(12);
+        if (localFile != null) {
+            try {
+                File f = new File(coversDir(), localFile);
+                if (f.exists()) {
+                    Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath());
+                    if (bmp != null) {
+                        ImageView iv = new ImageView(this);
+                        iv.setImageBitmap(bmp);
+                        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                        iv.setLayoutParams(lp);
+                        iv.setContentDescription("Capa de " + title);
+                        return iv;
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        try (InputStream in = getAssets().open("covers/" + asset)) {
+            Bitmap bmp = BitmapFactory.decodeStream(in);
+            if (bmp != null) {
+                ImageView iv = new ImageView(this);
+                iv.setImageBitmap(bmp);
+                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                iv.setLayoutParams(lp);
+                iv.setContentDescription("Capa de " + title);
+                return iv;
+            }
+        } catch (Exception ignored) {}
+        // placeholder elegante com iniciais
+        StringBuilder ini = new StringBuilder();
+        for (String w : title.trim().split("\\s+")) {
+            if (!w.isEmpty() && Character.isLetterOrDigit(w.charAt(0))) ini.append(Character.toUpperCase(w.charAt(0)));
+            if (ini.length() >= 2) break;
+        }
+        TextView ph = text(ini.length() == 0 ? "💿" : ini.toString(), sizeDp / 3, ACCENT, true);
+        ph.setGravity(Gravity.CENTER);
+        ph.setBackground(rounded(CARD2, 10));
+        ph.setLayoutParams(lp);
+        return ph;
+    }
+
+    // ---------- configurações ----------
+    void showSettings() {
+        enterScreen(4, -1, -1);
+        LinearLayout root = rootLayout();
+        root.addView(headerBox("⚙ Configurações", "Conexão, backup e sobre o aplicativo"));
+
+        // Conexão API (ListenBrainz)
+        LinearLayout api = card();
+        api.addView(text("🔗 Conexão com o ArchiveTune (API ListenBrainz)", 17, TEXT, true));
+        TextView apiTxt = text("No ArchiveTune, cole o token da sua conta ListenBrainz para ele "
+                + "registrar o que você ouve. Aqui basta o seu nome de usuário do ListenBrainz "
+                + "(leitura pública — sem token e sem senha neste aplicativo). Ao sincronizar, as "
+                + "faixas ouvidas são marcadas automaticamente, sem desmarcar nada.",
+                13, MUTED, false);
+        apiTxt.setPadding(0, dp(6), 0, dp(4));
+        api.addView(apiTxt);
+        EditText userInput = new EditText(this);
+        userInput.setHint("Nome de usuário do ListenBrainz");
+        userInput.setText(lbUser);
+        userInput.setTextColor(TEXT); userInput.setHintTextColor(MUTED);
+        userInput.setSingleLine(true);
+        api.addView(userInput);
+        if (!lastSync.isEmpty())
+            api.addView(text("Última sincronização: " + lastSync, 12, MUTED, false));
+        Button sync = button("🔄 Sincronizar agora", ACCENT, Color.BLACK);
+        sync.setOnClickListener(v -> {
+            String u = userInput.getText().toString().trim();
+            if (u.isEmpty()) {
+                Toast.makeText(this, "Digite seu nome de usuário do ListenBrainz.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            lbUser = u; save();
+            sync.setEnabled(false); sync.setText("Sincronizando…");
+            syncListenBrainz(u, sync, false);
+        });
+        api.addView(sync);
+        TextView autoTxt = text("A sincronização também roda sozinha ao abrir o aplicativo "
+                + "quando a última tiver mais de 6 horas. Artista novo com 5 ou mais músicas "
+                + "ouvidas aparece na aba Detectadas para você decidir se adiciona.",
+                12, MUTED, false);
+        autoTxt.setPadding(0, dp(8), 0, 0);
+        api.addView(autoTxt);
+        Button detBtn = button("🎧 Bandas detectadas (" + detected.size() + ")", CARD2, TEXT);
+        detBtn.setOnClickListener(v -> showDetected());
+        api.addView(detBtn);
+        if (!ignoredArtists.isEmpty()) {
+            Button clearIgn = button("Limpar bandas ignoradas (" + ignoredArtists.size() + ")",
+                    CARD2, MUTED);
+            clearIgn.setOnClickListener(v -> {
+                ignoredArtists.clear(); save();
+                Toast.makeText(this, "Lista de ignoradas limpa: elas podem ser sugeridas de novo.",
+                        Toast.LENGTH_LONG).show();
+                refreshCurrent();
+            });
+            api.addView(clearIgn);
+        }
+        root.addView(api);
+
+        // Capas e discografia (APIs públicas de música)
+        LinearLayout cov = card();
+        cov.addView(text("🖼 Capas e discografia (APIs de música)", 17, TEXT, true));
+        TextView covTxt = text("Ao adicionar uma banda, você pode buscar pelo nome: o aplicativo "
+                + "importa os álbuns de estúdio, as faixas e as capas usando APIs públicas "
+                + "gratuitas (MusicBrainz/Cover Art Archive e iTunes). As capas baixadas ficam "
+                + "salvas no celular e funcionam sem internet depois.",
+                13, MUTED, false);
+        covTxt.setPadding(0, dp(6), 0, dp(4));
+        cov.addView(covTxt);
+        Button upd = button("🖼 Atualizar capas", BLUE, Color.WHITE);
+        upd.setOnClickListener(v -> updateCovers(upd));
+        cov.addView(upd);
+        root.addView(cov);
+
+        // Backup
+        LinearLayout bk = card();
+        bk.addView(text("💾 Backup do registro", 17, TEXT, true));
+        TextView bkTxt = text("Exporte seu registro para um arquivo JSON (guardar ou mandar para "
+                + "outro celular) e importe quando precisar. Importar substitui o registro atual.",
+                13, MUTED, false);
+        bkTxt.setPadding(0, dp(6), 0, dp(4));
+        bk.addView(bkTxt);
+        Button exp = button("Exportar registro", BLUE, Color.WHITE);
+        exp.setOnClickListener(v -> {
+            save();
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("application/json");
+            i.putExtra(Intent.EXTRA_TITLE, "registro-de-albuns-backup.json");
+            try { startActivityForResult(i, REQ_EXPORT); }
+            catch (Exception e) { Toast.makeText(this, "Não consegui abrir o seletor de arquivos.", Toast.LENGTH_LONG).show(); }
+        });
+        bk.addView(exp);
+        Button imp = button("Importar registro", CARD2, TEXT);
+        imp.setOnClickListener(v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            try { startActivityForResult(i, REQ_IMPORT); }
+            catch (Exception e) { Toast.makeText(this, "Não consegui abrir o seletor de arquivos.", Toast.LENGTH_LONG).show(); }
+        });
+        bk.addView(imp);
+        root.addView(bk);
+
+        // Sobre
+        LinearLayout about = card();
+        about.addView(text("ℹ Sobre", 17, TEXT, true));
+        TextView abTxt = text("ZeraDisco — versão 1.4\n"
+                + "Registre os álbuns que você já ouviu, acompanhe a porcentagem de cada banda "
+                + "e ganhe um troféu ao completar a discografia. Seus dados ficam salvos só "
+                + "neste celular; a internet é usada na sincronização com o ListenBrainz e na "
+                + "busca de discografia/capas nas APIs públicas de música.",
+                13, MUTED, false);
+        abTxt.setPadding(0, dp(6), 0, 0);
+        about.addView(abTxt);
+        root.addView(about);
+
+        // Apagar dados
+        Button wipe = button("🗑 Apagar todos os dados locais", Color.parseColor("#5A1F1F"),
+                Color.parseColor("#FF9B9B"));
+        wipe.setOnClickListener(v -> confirmWipe());
+        root.addView(wipe);
+
+        Button back = button("← Voltar", CARD2, TEXT);
+        back.setOnClickListener(v -> goBack());
+        root.addView(back);
+        setContentView(scroll(root));
+    }
+
+    void confirmWipe() {
+        AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Apagar todos os dados?")
+                .setMessage("Isso apaga o registro salvo neste celular (bandas, álbuns, faixas, "
+                        + "troféus e configurações) e volta à tela inicial. Não tem volta.")
+                .setPositiveButton("Continuar", (dlg, w) -> {
+                    AlertDialog d2 = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                            .setTitle("Tem certeza mesmo?")
+                            .setMessage("Última confirmação: apagar tudo agora?")
+                            .setPositiveButton("Apagar tudo", (dlg2, w2) -> {
+                                try { dataFile().delete(); } catch (Exception ignored) {}
+                                try { File[] fs = coversDir().listFiles();
+                                    if (fs != null) for (File f : fs) f.delete();
+                                } catch (Exception ignored) {}
+                                bands.clear(); detected.clear(); ignoredArtists.clear();
+                                navStack.clear();
+                                started = false; lbUser = ""; lastSync = ""; lastSyncTs = 0;
+                                showWelcome();
+                            })
+                            .setNegativeButton("Cancelar", null).create();
+                    d2.show(); styleDialog(d2);
+                })
+                .setNegativeButton("Cancelar", null).create();
+        d.show(); styleDialog(d);
+    }
+
+    @Override protected void onActivityResult(int req, int result, Intent data) {
+        super.onActivityResult(req, result, data);
+        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        if (req == REQ_EXPORT) {
+            try {
+                byte[] buf = new byte[(int) dataFile().length()];
+                try (FileInputStream in = new FileInputStream(dataFile())) { int r = in.read(buf); }
+                try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                    out.write(buf);
+                }
+                Toast.makeText(this, "Backup exportado! 💾", Toast.LENGTH_LONG).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "Não consegui exportar o backup.", Toast.LENGTH_LONG).show();
+            }
+        } else if (req == REQ_IMPORT) {
+            try {
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(
+                        getContentResolver().openInputStream(uri), StandardCharsets.UTF_8))) {
+                    String line; while ((line = br.readLine()) != null) sb.append(line);
+                }
+                JSONObject test = new JSONObject(sb.toString());
+                if (test.optJSONArray("bands") == null) throw new Exception("sem bandas");
+                pendingImport = sb.toString();
+                AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                        .setTitle("Importar registro?")
+                        .setMessage("O arquivo vai substituir o registro atual deste celular. Continuar?")
+                        .setPositiveButton("Importar", (dlg, w) -> {
+                            try {
+                                JSONObject root = new JSONObject(pendingImport);
+                                parseBands(root.optJSONArray("bands"));
+                                parseDetected(root.optJSONArray("detected"));
+                                ignoredArtists.clear();
+                                JSONArray ign = root.optJSONArray("ignoredArtists");
+                                if (ign != null) for (int i = 0; i < ign.length(); i++)
+                                    ignoredArtists.add(ign.optString(i));
+                                migrateTrophies();
+                                lbUser = root.optString("lbUser", lbUser);
+                                lastSync = root.optString("lastSync", lastSync);
+                                lastSyncTs = root.optLong("lastSyncTs", lastSyncTs);
+                                started = true; save();
+                                Toast.makeText(this, "Registro importado! ✅", Toast.LENGTH_LONG).show();
+                                showBands();
+                            } catch (Exception e) {
+                                Toast.makeText(this, "Arquivo inválido, nada foi importado.", Toast.LENGTH_LONG).show();
+                            }
+                            pendingImport = null;
+                        })
+                        .setNegativeButton("Cancelar", (dlg, w) -> pendingImport = null).create();
+                d.show(); styleDialog(d);
+            } catch (Exception e) {
+                Toast.makeText(this, "Arquivo inválido, nada foi importado.", Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    // ---------- sincronização ListenBrainz ----------
+    static String normKey(String s) {
+        String n = Normalizer.normalize(s == null ? "" : s, Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "").toLowerCase(Locale.US);
+        n = n.replaceAll("\\(.*?\\)|\\[.*?\\]", " ");
+        n = n.replaceAll("\\b(feat|ft|featuring|remaster(ed)?|remix|live|ao vivo|bonus track|deluxe|explicit)\\b.*$", " ");
+        return n.replaceAll("[^a-z0-9]", "");
+    }
+
+    void syncListenBrainz(String user, Button syncBtn, boolean auto) {
+        new Thread(() -> {
+            String error = null;
+            Set<String> heard = new HashSet<>();
+            // eventos p/ detectadas: [artista, faixa, ts]
+            List<Object[]> events = new ArrayList<>();
+            try {
+                long maxTs = 0;
+                for (int page = 0; page < 5; page++) {
+                    String url = "https://api.listenbrainz.org/1/user/"
+                            + URLEncoder.encode(user, "UTF-8") + "/listens?count=1000"
+                            + (maxTs > 0 ? "&max_ts=" + maxTs : "");
+                    HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+                    conn.setConnectTimeout(15000); conn.setReadTimeout(20000);
+                    conn.setRequestProperty("User-Agent", "ZeraDisco/1.4 (Android)");
+                    int code = conn.getResponseCode();
+                    if (code == 404) { error = "Usuário \"" + user + "\" não encontrado no ListenBrainz. Confira o nome."; break; }
+                    if (code != 200) { error = "O ListenBrainz respondeu com erro (" + code + "). Tente de novo mais tarde."; break; }
+                    StringBuilder sb = new StringBuilder();
+                    try (BufferedReader br = new BufferedReader(new InputStreamReader(
+                            conn.getInputStream(), StandardCharsets.UTF_8))) {
+                        String line; while ((line = br.readLine()) != null) sb.append(line);
+                    }
+                    JSONObject payload = new JSONObject(sb.toString()).optJSONObject("payload");
+                    JSONArray listens = payload == null ? null : payload.optJSONArray("listens");
+                    if (listens == null || listens.length() == 0) break;
+                    long oldest = Long.MAX_VALUE;
+                    for (int i = 0; i < listens.length(); i++) {
+                        JSONObject item = listens.getJSONObject(i);
+                        long ts = item.optLong("listened_at", 0);
+                        if (ts > 0 && ts < oldest) oldest = ts;
+                        JSONObject meta = item.optJSONObject("track_metadata");
+                        if (meta == null) continue;
+                        String artist = meta.optString("artist_name", "");
+                        String track = meta.optString("track_name", "");
+                        if (!artist.isEmpty() && !track.isEmpty()) {
+                            heard.add(normKey(artist) + "|" + normKey(track));
+                            events.add(new Object[]{artist, track, ts});
+                        }
+                    }
+                    if (listens.length() < 1000 || oldest == Long.MAX_VALUE) break;
+                    maxTs = oldest; // max_ts é exclusivo: pega os anteriores ao mais antigo desta página
+                }
+            } catch (Exception e) {
+                error = "Sem conexão ou erro de rede. Confira a internet e tente de novo.";
+            }
+            final String err = error;
+            runOnUiThread(() -> {
+                if (syncBtn != null) {
+                    syncBtn.setEnabled(true); syncBtn.setText("🔄 Sincronizar agora");
+                }
+                if (err != null) {
+                    if (auto) return; // automática: silenciosa, tenta na próxima abertura
+                    AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                            .setTitle("Não consegui sincronizar").setMessage(err)
+                            .setPositiveButton("Entendi", null).create();
+                    d.show(); styleDialog(d);
+                    return;
+                }
+                // marca faixas (nunca desmarca) e coleta conquistas novas
+                int newly = 0;
+                List<Win> wins = new ArrayList<>();
+                for (Band b : bands) {
+                    boolean wasBand = complete(b);
+                    Map<Album, Boolean> wasAlbum = new HashMap<>();
+                    for (Album a : b.albums) wasAlbum.put(a, albumComplete(a));
+                    for (Album a : b.albums) for (Track t : a.tracks) {
+                        if (!t.heard && heard.contains(normKey(b.name) + "|" + normKey(t.title))) {
+                            t.heard = true; newly++;
+                        }
+                    }
+                    for (Album a : b.albums) {
+                        if (albumComplete(a)) {
+                            if (a.trophyAt == null) {
+                                a.trophyAt = todayIso();
+                                if (!wasAlbum.get(a)) {
+                                    Win w = new Win(); w.band = b; w.album = a; wins.add(w);
+                                }
+                            }
+                        } else a.trophyAt = null;
+                    }
+                    if (complete(b)) {
+                        if (b.trophyAt == null) {
+                            b.trophyAt = todayIso();
+                            if (!wasBand) { Win w = new Win(); w.band = b; wins.add(w); }
+                        }
+                    } else b.trophyAt = null;
+                }
+                // bandas detectadas: 5+ músicas distintas, fora do registro e não ignoradas
+                detected.clear();
+                detected.addAll(computeDetected(events));
+                lastSync = new SimpleDateFormat("dd/MM/yyyy HH:mm", new Locale("pt", "BR")).format(new Date());
+                lastSyncTs = System.currentTimeMillis();
+                save();
+                if (auto) {
+                    if (newly > 0 || !detected.isEmpty())
+                        Toast.makeText(this, "🎧 Sincronizado: " + newly
+                                + (newly == 1 ? " faixa nova marcada" : " faixas novas marcadas")
+                                + (detected.isEmpty() ? "."
+                                        : " • " + detected.size() + " banda(s) detectada(s)."),
+                                Toast.LENGTH_LONG).show();
+                    refreshCurrent();
+                    celebrate(wins);
+                    return;
+                }
+                String msg = newly > 0
+                        ? newly + (newly == 1 ? " faixa nova foi marcada" : " faixas novas foram marcadas")
+                                + " como ouvidas. 🎧"
+                        : "Nenhuma novidade nas bandas do registro.";
+                if (!detected.isEmpty())
+                    msg += "\n\n🎧 " + detected.size() + (detected.size() == 1
+                            ? " banda nova detectada" : " bandas novas detectadas")
+                            + " (5+ músicas ouvidas). Veja na aba Detectadas e decida se adiciona.";
+                AlertDialog.Builder builder = new AlertDialog.Builder(this,
+                        android.R.style.Theme_Material_Dialog_Alert)
+                        .setTitle("Sincronização concluída").setMessage(msg)
+                        .setPositiveButton("Beleza", (dlg, w) -> {
+                            refreshCurrent();
+                            celebrate(wins);
+                        });
+                if (!detected.isEmpty())
+                    builder.setNegativeButton("Ver detectadas", (dlg, w) -> {
+                        showDetected();
+                        celebrate(wins);
+                    });
+                AlertDialog d = builder.create();
+                d.show(); styleDialog(d);
+            });
+        }).start();
+    }
+
+    /**
+     * Detectadas a partir dos eventos ouvidos: artista fora do registro, não ignorado,
+     * com 5+ músicas DISTINTAS. Prioriza quem cruzou o limite mais recentemente; teto 20.
+     */
+    List<Detected> computeDetected(List<Object[]> events) {
+        Set<String> registered = new HashSet<>();
+        for (Band b : bands) registered.add(normKey(b.name));
+        Map<String, List<Object[]>> byArtist = new HashMap<>();
+        Map<String, String> display = new HashMap<>();
+        for (Object[] e : events) {
+            String key = normKey((String) e[0]);
+            if (key.isEmpty() || registered.contains(key) || ignoredArtists.contains(key))
+                continue;
+            if (!byArtist.containsKey(key)) byArtist.put(key, new ArrayList<>());
+            byArtist.get(key).add(e);
+            if (!display.containsKey(key)) display.put(key, (String) e[0]);
+        }
+        List<Detected> out = new ArrayList<>();
+        for (Map.Entry<String, List<Object[]>> en : byArtist.entrySet()) {
+            List<Object[]> evs = en.getValue();
+            Collections.sort(evs, Comparator.comparingLong(e -> (Long) e[2])); // cronológico
+            Map<String, String> distinct = new java.util.LinkedHashMap<>(); // norm -> título
+            long crossTs = 0, recentTs = 0;
+            for (Object[] e : evs) {
+                long ts = (Long) e[2];
+                if (ts > recentTs) recentTs = ts;
+                String tk = normKey((String) e[1]);
+                if (!distinct.containsKey(tk)) {
+                    distinct.put(tk, (String) e[1]);
+                    if (distinct.size() == 5) crossTs = ts; // quando cruzou o limite
+                }
+            }
+            if (distinct.size() < 5) continue; // avulsas não são sugeridas
+            Detected d = new Detected();
+            d.name = display.get(en.getKey());
+            d.count = distinct.size();
+            d.recentTs = recentTs;
+            d.crossTs = crossTs;
+            d.trackTitles.addAll(distinct.values());
+            out.add(d);
+        }
+        Collections.sort(out, (a, b) -> Long.compare(
+                b.crossTs != 0 ? b.crossTs : b.recentTs,
+                a.crossTs != 0 ? a.crossTs : a.recentTs));
+        if (out.size() > 20) out = new ArrayList<>(out.subList(0, 20));
+        return out;
+    }
+
+    // ---------- APIs públicas de música (discografia e capas) ----------
+    // MusicBrainz + Cover Art Archive primeiro; iTunes como reserva automática;
+    // Deezer como última tentativa para imagem da banda. Sem chave/senha.
+    static final String UA = "ZeraDisco/1.4 (Android)";
+    static long lastMbCall = 0;
+
+    File coversDir() {
+        File d = new File(getFilesDir(), "covers");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    /** MusicBrainz pede no máximo ~1 requisição por segundo. */
+    static synchronized void throttleMb() {
+        long wait = lastMbCall + 1100 - System.currentTimeMillis();
+        if (wait > 0) try { Thread.sleep(wait); } catch (Exception ignored) {}
+        lastMbCall = System.currentTimeMillis();
+    }
+
+    String httpGet(String url, boolean musicBrainz) throws Exception {
+        Exception last = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                if (musicBrainz) throttleMb();
+                HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+                conn.setConnectTimeout(15000); conn.setReadTimeout(25000);
+                conn.setRequestProperty("User-Agent", UA);
+                conn.setRequestProperty("Accept", "application/json");
+                int code = conn.getResponseCode();
+                if (code == 503 || code == 429) { // servidor ocupado/limite: espera e tenta 1 vez
+                    Thread.sleep(2500);
+                    last = new Exception("HTTP " + code);
+                    continue;
+                }
+                if (code != 200) throw new Exception("HTTP " + code);
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(
+                        conn.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line; while ((line = br.readLine()) != null) sb.append(line);
+                }
+                return sb.toString();
+            } catch (Exception e) { last = e; }
+        }
+        throw last == null ? new Exception("rede") : last;
+    }
+
+    /** Baixa uma imagem e salva no cache local. Retorna o nome do arquivo ou null. */
+    String downloadImage(String url, String fileName) {
+        try {
+            HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setConnectTimeout(15000); conn.setReadTimeout(25000);
+            conn.setRequestProperty("User-Agent", UA);
+            conn.setInstanceFollowRedirects(true);
+            if (conn.getResponseCode() != 200) return null;
+            File dest = new File(coversDir(), fileName);
+            try (InputStream in = conn.getInputStream();
+                 FileOutputStream out = new FileOutputStream(dest)) {
+                byte[] buf = new byte[8192]; int r;
+                while ((r = in.read(buf)) > 0) out.write(buf, 0, r);
+            }
+            if (dest.length() < 500 || BitmapFactory.decodeFile(dest.getAbsolutePath()) == null) {
+                dest.delete(); return null;
+            }
+            return fileName;
+        } catch (Exception e) { return null; }
+    }
+
+    boolean hasCover(String localFile, String asset) {
+        if (localFile != null && new File(coversDir(), localFile).exists()) return true;
+        try (InputStream in = getAssets().open("covers/" + asset)) { return true; }
+        catch (Exception e) { return false; }
+    }
+
+    static class ArtistHit {
+        String name, mbid, detail; long itunesId;
+    }
+
+    interface Progress { void update(String msg); }
+
+    AlertDialog progressDialog(String title, TextView[] msgOut) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(24), dp(20), dp(24), dp(20));
+        ProgressBar pb = new ProgressBar(this);
+        pb.setIndeterminate(true);
+        box.addView(pb);
+        TextView msg = text("Buscando…", 15, MUTED, false);
+        msg.setPadding(0, dp(14), 0, 0);
+        box.addView(msg);
+        msgOut[0] = msg;
+        AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle(title).setView(box).setCancelable(false).create();
+        d.show(); styleDialog(d);
+        return d;
+    }
+
+    void chooseAddBand() {
+        String[] options = {"🔍 Buscar banda (discografia e capas automáticas)",
+                "✏️ Cadastrar manualmente"};
+        AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Adicionar banda")
+                .setItems(options, (dlg, which) -> {
+                    if (which == 0) {
+                        promptText("Buscar banda", "Nome da banda", this::searchBandFlow);
+                    } else {
+                        promptText("Nova banda", "Nome da banda", name -> {
+                            Band b = new Band(); b.name = name; bands.add(b); save(); showBands();
+                        });
+                    }
+                })
+                .setNegativeButton("Cancelar", null).create();
+        d.show(); styleDialog(d);
+    }
+
+    void searchBandFlow(String query) {
+        TextView[] msg = new TextView[1];
+        AlertDialog prog = progressDialog("Buscando banda", msg);
+        new Thread(() -> {
+            List<ArtistHit> hits = new ArrayList<>();
+            String error = null;
+            try { hits = searchArtistsMb(query); } catch (Exception ignored) {}
+            if (hits.isEmpty()) {
+                try { hits = searchArtistsItunes(query); }
+                catch (Exception e) { error = "Sem conexão ou as APIs de música não responderam. "
+                        + "Confira a internet e tente de novo — ou cadastre manualmente."; }
+            }
+            final List<ArtistHit> found = hits; final String err = error;
+            runOnUiThread(() -> {
+                prog.dismiss();
+                if (found.isEmpty()) {
+                    AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                            .setTitle("Nada encontrado")
+                            .setMessage(err != null ? err
+                                    : "Não achei nenhuma banda com esse nome. Confira a grafia ou cadastre manualmente.")
+                            .setPositiveButton("Cadastrar manualmente", (dlg, w) ->
+                                    promptText("Nova banda", "Nome da banda", name -> {
+                                        Band b = new Band(); b.name = name; bands.add(b); save(); showBands();
+                                    }))
+                            .setNegativeButton("Cancelar", null).create();
+                    d.show(); styleDialog(d);
+                    return;
+                }
+                String[] labels = new String[found.size()];
+                for (int i = 0; i < found.size(); i++) {
+                    ArtistHit h = found.get(i);
+                    labels[i] = h.name + (h.detail == null || h.detail.isEmpty() ? "" : "\n" + h.detail);
+                }
+                AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                        .setTitle("Qual é a banda certa?")
+                        .setItems(labels, (dlg, which) -> importBandFlow(found.get(which), null))
+                        .setNegativeButton("Cancelar", null).create();
+                d.show(); styleDialog(d);
+            });
+        }).start();
+    }
+
+    List<ArtistHit> searchArtistsMb(String query) throws Exception {
+        String url = "https://musicbrainz.org/ws/2/artist/?query="
+                + URLEncoder.encode("artist:\"" + query + "\"", "UTF-8")
+                + "&fmt=json&limit=8";
+        JSONObject root = new JSONObject(httpGet(url, true));
+        JSONArray arr = root.optJSONArray("artists");
+        List<ArtistHit> out = new ArrayList<>();
+        if (arr == null) return out;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject a = arr.getJSONObject(i);
+            if (a.optInt("score", 0) < 60) continue;
+            ArtistHit h = new ArtistHit();
+            h.name = a.optString("name"); h.mbid = a.optString("id");
+            StringBuilder det = new StringBuilder();
+            String type = a.optString("type", "");
+            if (!type.isEmpty()) det.append(type.equals("Group") ? "Banda" : type);
+            String country = a.optString("country", "");
+            if (!country.isEmpty()) det.append(det.length() > 0 ? " • " : "").append(country);
+            JSONObject life = a.optJSONObject("life-span");
+            if (life != null && !life.optString("begin", "").isEmpty())
+                det.append(det.length() > 0 ? " • " : "").append("desde ")
+                        .append(life.optString("begin").substring(0, Math.min(4, life.optString("begin").length())));
+            String dis = a.optString("disambiguation", "");
+            if (!dis.isEmpty()) det.append(det.length() > 0 ? " • " : "").append(dis);
+            h.detail = det.toString();
+            out.add(h);
+        }
+        return out;
+    }
+
+    List<ArtistHit> searchArtistsItunes(String query) throws Exception {
+        String url = "https://itunes.apple.com/search?term="
+                + URLEncoder.encode(query, "UTF-8") + "&entity=musicArtist&limit=8";
+        JSONObject root = new JSONObject(httpGet(url, false));
+        JSONArray arr = root.optJSONArray("results");
+        List<ArtistHit> out = new ArrayList<>();
+        if (arr == null) return out;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject a = arr.getJSONObject(i);
+            ArtistHit h = new ArtistHit();
+            h.name = a.optString("artistName");
+            h.itunesId = a.optLong("artistId", 0);
+            h.detail = a.optString("primaryGenreName", "");
+            if (h.itunesId > 0 && !h.name.isEmpty()) out.add(h);
+        }
+        return out;
+    }
+
+    void importBandFlow(ArtistHit hit, Detected fromDetected) {
+        for (Band b : bands) {
+            if (normKey(b.name).equals(normKey(hit.name))) {
+                Toast.makeText(this, "\"" + hit.name + "\" já está no seu registro.",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+        }
+        TextView[] msg = new TextView[1];
+        AlertDialog prog = progressDialog("Importando " + hit.name, msg);
+        Progress progress = m -> runOnUiThread(() -> msg[0].setText(m));
+        new Thread(() -> {
+            Band band = null; String error = null;
+            try {
+                if (hit.mbid != null && !hit.mbid.isEmpty()) {
+                    try { band = importFromMb(hit, progress); }
+                    catch (Exception e) { band = null; }
+                }
+                if (band == null || band.albums.isEmpty()) {
+                    long id = hit.itunesId;
+                    if (id == 0) {
+                        List<ArtistHit> alt = searchArtistsItunes(hit.name);
+                        if (!alt.isEmpty()) id = alt.get(0).itunesId;
+                    }
+                    if (id > 0) band = importFromItunes(hit.name, id, progress);
+                }
+                if (band != null && !band.albums.isEmpty()) {
+                    progress.update("Baixando imagem da banda…");
+                    band.image = fetchBandImage(band.name);
+                }
+            } catch (Exception e) {
+                error = "Não consegui importar agora (rede ou API fora do ar). "
+                        + "Nada foi alterado no seu registro. Tente de novo ou cadastre manualmente.";
+            }
+            final Band imported = band; final String err = error;
+            runOnUiThread(() -> {
+                prog.dismiss();
+                if (imported == null || imported.albums.isEmpty()) {
+                    AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                            .setTitle("Não consegui importar")
+                            .setMessage(err != null ? err
+                                    : "Não encontrei álbuns de estúdio dessa banda nas APIs. "
+                                            + "Você pode cadastrá-la manualmente.")
+                            .setPositiveButton("Entendi", null).create();
+                    d.show(); styleDialog(d);
+                    return;
+                }
+                int marked = 0;
+                List<Win> wins = new ArrayList<>();
+                if (fromDetected != null) {
+                    Set<String> heardTitles = new HashSet<>();
+                    for (String t : fromDetected.trackTitles) heardTitles.add(normKey(t));
+                    for (Album a : imported.albums) for (Track t : a.tracks)
+                        if (!t.heard && heardTitles.contains(normKey(t.title))) {
+                            t.heard = true; marked++;
+                        }
+                    for (Album a : imported.albums) if (albumComplete(a)) {
+                        a.trophyAt = todayIso();
+                        Win w = new Win(); w.band = imported; w.album = a; wins.add(w);
+                    }
+                    if (complete(imported)) {
+                        imported.trophyAt = todayIso();
+                        Win w = new Win(); w.band = imported; wins.add(w);
+                    }
+                    detected.remove(fromDetected);
+                }
+                bands.add(imported); save();
+                int tracks = totalTracks(imported);
+                String extra = fromDetected != null
+                        ? " " + marked + (marked == 1
+                                ? " faixa que você já ouviu foi marcada."
+                                : " faixas que você já ouviu foram marcadas.")
+                        : " É só ir marcando o que você ouvir. 🎧";
+                AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                        .setTitle("✅ " + imported.name + " adicionada!")
+                        .setMessage(imported.albums.size() + " álbuns de estúdio e " + tracks
+                                + " faixas importados, com capas." + extra)
+                        .setPositiveButton("Beleza", (dlg, w) -> {
+                            showAlbums(bands.size() - 1);
+                            celebrate(wins);
+                        })
+                        .create();
+                d.show(); styleDialog(d);
+            });
+        }).start();
+    }
+
+    /** Discografia de estúdio via MusicBrainz (release-groups tipo Album, sem secundários). */
+    Band importFromMb(ArtistHit hit, Progress progress) throws Exception {
+        progress.update("Buscando discografia no MusicBrainz…");
+        String url = "https://musicbrainz.org/ws/2/release-group/?artist=" + hit.mbid
+                + "&type=album&fmt=json&limit=100";
+        JSONObject root = new JSONObject(httpGet(url, true));
+        JSONArray groups = root.optJSONArray("release-groups");
+        if (groups == null) return null;
+        List<JSONObject> studio = new ArrayList<>();
+        for (int i = 0; i < groups.length(); i++) {
+            JSONObject g = groups.getJSONObject(i);
+            if (!"Album".equals(g.optString("primary-type"))) continue;
+            JSONArray sec = g.optJSONArray("secondary-types");
+            if (sec != null && sec.length() > 0) continue; // fora live, coletânea etc.
+            studio.add(g);
+        }
+        Collections.sort(studio, Comparator.comparing(
+                g -> g.optString("first-release-date", "9999")));
+        Band band = new Band(); band.name = hit.name;
+        Set<String> seen = new HashSet<>();
+        int n = 0;
+        for (JSONObject g : studio) {
+            if (band.albums.size() >= 40) break;
+            String title = g.optString("title");
+            if (title.isEmpty() || !seen.add(normKey(title))) continue;
+            n++;
+            progress.update("Álbum " + n + " de " + studio.size() + ": " + title + "…");
+            Album al = new Album(); al.title = title;
+            String date = g.optString("first-release-date", "");
+            if (date.length() >= 4) try { al.year = Integer.parseInt(date.substring(0, 4)); }
+                    catch (Exception ignored) {}
+            // faixas: lançamento mais antigo do grupo
+            try {
+                String relUrl = "https://musicbrainz.org/ws/2/release/?release-group="
+                        + g.optString("id") + "&fmt=json&limit=25";
+                JSONArray rels = new JSONObject(httpGet(relUrl, true)).optJSONArray("releases");
+                String bestId = null; String bestDate = "9999";
+                if (rels != null) for (int i = 0; i < rels.length(); i++) {
+                    JSONObject r = rels.getJSONObject(i);
+                    String d = r.optString("date", "9999");
+                    boolean official = "Official".equals(r.optString("status"));
+                    if (bestId == null || (official && d.compareTo(bestDate) < 0)) {
+                        bestId = r.optString("id"); bestDate = d;
+                    }
+                }
+                if (bestId != null) {
+                    String trUrl = "https://musicbrainz.org/ws/2/release/" + bestId
+                            + "?inc=recordings+media&fmt=json";
+                    JSONArray media = new JSONObject(httpGet(trUrl, true)).optJSONArray("media");
+                    if (media != null) for (int i = 0; i < media.length(); i++) {
+                        JSONArray tracks = media.getJSONObject(i).optJSONArray("tracks");
+                        if (tracks == null) continue;
+                        for (int k = 0; k < tracks.length(); k++) {
+                            Track t = new Track();
+                            t.title = tracks.getJSONObject(k).optString("title");
+                            if (!t.title.isEmpty()) al.tracks.add(t);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+            if (al.tracks.isEmpty()) continue;
+            // capa: Cover Art Archive, depois iTunes
+            String file = slug(band.name) + "__" + slug(al.title) + ".jpg";
+            al.cover = downloadImage("https://coverartarchive.org/release-group/"
+                    + g.optString("id") + "/front-500", file);
+            if (al.cover == null) al.cover = fetchAlbumCoverItunes(band.name, al.title, file);
+            band.albums.add(al);
+        }
+        Collections.sort(band.albums, Comparator.comparingInt(a -> a.year == 0 ? 9999 : a.year));
+        return band;
+    }
+
+    /** Discografia via iTunes (reserva quando o MusicBrainz não responde). */
+    Band importFromItunes(String artistName, long artistId, Progress progress) throws Exception {
+        progress.update("Buscando discografia no iTunes…");
+        String url = "https://itunes.apple.com/lookup?id=" + artistId
+                + "&entity=album&limit=200";
+        JSONArray arr = new JSONObject(httpGet(url, false)).optJSONArray("results");
+        if (arr == null) return null;
+        Map<String, JSONObject> byTitle = new HashMap<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject a = arr.getJSONObject(i);
+            if (!"Album".equals(a.optString("collectionType"))) continue;
+            String name = a.optString("collectionName");
+            String low = name.toLowerCase(Locale.US);
+            int relYear = 0;
+            try { relYear = Integer.parseInt(a.optString("releaseDate", "0").substring(0, 4)); }
+            catch (Exception ignored) {}
+            int maxYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) + 1;
+            if (low.contains("single") || low.endsWith(" - ep") || low.contains("live")
+                    || low.contains("greatest hit") || low.contains("best of")
+                    || low.contains("lost not forgotten") || low.contains("archives")
+                    || low.contains("demos") || low.contains("instrumental versions")
+                    || relYear > maxYear
+                    || a.optInt("trackCount", 0) < 4) continue;
+            String base = normKey(name.replaceAll("\\(.*?\\)|\\[.*?\\]", " "));
+            JSONObject prev = byTitle.get(base);
+            if (prev == null || a.optString("releaseDate", "9999")
+                    .compareTo(prev.optString("releaseDate", "9999")) < 0)
+                byTitle.put(base, a);
+        }
+        List<JSONObject> albums = new ArrayList<>(byTitle.values());
+        Collections.sort(albums, Comparator.comparing(
+                a -> a.optString("releaseDate", "9999")));
+        Band band = new Band(); band.name = artistName;
+        int n = 0;
+        for (JSONObject a : albums) {
+            if (band.albums.size() >= 40) break;
+            n++;
+            String title = a.optString("collectionName")
+                    .replaceAll("\\s*\\((Deluxe|Special|Bonus|Expanded|Remastered)[^)]*\\)", "").trim();
+            progress.update("Álbum " + n + " de " + albums.size() + ": " + title + "…");
+            Album al = new Album(); al.title = title;
+            String date = a.optString("releaseDate", "");
+            if (date.length() >= 4) try { al.year = Integer.parseInt(date.substring(0, 4)); }
+                    catch (Exception ignored) {}
+            try {
+                String songsUrl = "https://itunes.apple.com/lookup?id="
+                        + a.optLong("collectionId") + "&entity=song&limit=200";
+                JSONArray songs = new JSONObject(httpGet(songsUrl, false)).optJSONArray("results");
+                List<JSONObject> trackList = new ArrayList<>();
+                if (songs != null) for (int i = 0; i < songs.length(); i++) {
+                    JSONObject sObj = songs.getJSONObject(i);
+                    if ("track".equals(sObj.optString("wrapperType"))) trackList.add(sObj);
+                }
+                Collections.sort(trackList, Comparator
+                        .comparingInt((JSONObject o) -> o.optInt("discNumber", 1))
+                        .thenComparingInt(o -> o.optInt("trackNumber", 0)));
+                for (JSONObject sObj : trackList) {
+                    Track t = new Track(); t.title = sObj.optString("trackName");
+                    if (!t.title.isEmpty()) al.tracks.add(t);
+                }
+            } catch (Exception ignored) {}
+            if (al.tracks.isEmpty()) continue;
+            String art = a.optString("artworkUrl100", "");
+            if (!art.isEmpty()) {
+                String file = slug(band.name) + "__" + slug(al.title) + ".jpg";
+                al.cover = downloadImage(art.replace("100x100", "600x600"), file);
+            }
+            band.albums.add(al);
+        }
+        return band;
+    }
+
+    String fetchAlbumCoverItunes(String artist, String album, String file) {
+        try {
+            String url = "https://itunes.apple.com/search?term="
+                    + URLEncoder.encode(artist + " " + album, "UTF-8")
+                    + "&entity=album&limit=5";
+            JSONArray arr = new JSONObject(httpGet(url, false)).optJSONArray("results");
+            if (arr == null) return null;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject a = arr.getJSONObject(i);
+                if (normKey(a.optString("artistName")).equals(normKey(artist))
+                        && normKey(a.optString("collectionName")).contains(normKey(album))) {
+                    String art = a.optString("artworkUrl100", "");
+                    if (!art.isEmpty())
+                        return downloadImage(art.replace("100x100", "600x600"), file);
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    /** Imagem da banda: Deezer (foto do artista). Pode falhar; placeholder cobre. */
+    String fetchBandImage(String artist) {
+        try {
+            String url = "https://api.deezer.com/search/artist?q="
+                    + URLEncoder.encode(artist, "UTF-8") + "&limit=5";
+            JSONArray arr = new JSONObject(httpGet(url, false)).optJSONArray("data");
+            if (arr == null) return null;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject a = arr.getJSONObject(i);
+                if (normKey(a.optString("name")).equals(normKey(artist))) {
+                    String pic = a.optString("picture_xl", a.optString("picture_medium", ""));
+                    if (!pic.isEmpty())
+                        return downloadImage(pic, "band__" + slug(artist) + ".jpg");
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    // ---------- atualizar capas faltantes ----------
+    void updateCovers(Button btn) {
+        btn.setEnabled(false); btn.setText("Procurando capas…");
+        new Thread(() -> {
+            int updated = 0, missing = 0; boolean netError = false;
+            try {
+                for (Band b : bands) {
+                    if (!hasCover(b.image, "band__" + slug(b.name) + ".jpg")) {
+                        String img = fetchBandImage(b.name);
+                        if (img != null) { b.image = img; updated++; } else missing++;
+                    }
+                    for (Album a : b.albums) {
+                        if (hasCover(a.cover, slug(b.name) + "__" + slug(a.title) + ".jpg"))
+                            continue;
+                        String file = slug(b.name) + "__" + slug(a.title) + ".jpg";
+                        String cov = fetchAlbumCoverItunes(b.name, a.title, file);
+                        if (cov != null) { a.cover = cov; updated++; } else missing++;
+                    }
+                }
+            } catch (Exception e) { netError = true; }
+            final int upd = updated, miss = missing; final boolean err = netError;
+            runOnUiThread(() -> {
+                btn.setEnabled(true); btn.setText("🖼 Atualizar capas");
+                if (upd > 0) save();
+                String title, msg;
+                if (err && upd == 0) {
+                    title = "Sem conexão";
+                    msg = "Não consegui falar com as APIs de música. Confira a internet e tente de novo.";
+                } else if (upd == 0 && miss == 0) {
+                    title = "Tudo certo 🖼";
+                    msg = "Nenhuma capa faltando: todas as bandas e álbuns já têm imagem.";
+                } else {
+                    title = "Capas atualizadas";
+                    msg = upd + (upd == 1 ? " imagem nova foi baixada" : " imagens novas foram baixadas")
+                            + " e já estão salvas no celular."
+                            + (miss > 0 ? "\n" + miss + (miss == 1
+                                    ? " imagem não foi encontrada nas APIs (fica o placeholder com iniciais)."
+                                    : " imagens não foram encontradas nas APIs (fica o placeholder com iniciais).")
+                                    : "");
+                }
+                AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                        .setTitle(title).setMessage(msg)
+                        .setPositiveButton("Beleza", null).create();
+                d.show(); styleDialog(d);
+            });
+        }).start();
+    }
+}

@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Compila e assina o ZeraDisco.apk sem Gradle (aapt2 + javac + d8).
+#
+# Requisitos: JDK 17 e Android SDK (build-tools 34 + platform android-34).
+# Aponte ANDROID_SDK_ROOT (ou ANDROID_HOME) para o seu SDK; se a pasta
+# ~/workspace/android-sdk existir, ela é usada como padrão.
+#
+# Assinatura: copie keystore.properties.example para keystore.properties
+# (ignorado pelo git) e ajuste. Sem esse arquivo, uma keystore de
+# desenvolvimento é gerada localmente. NUNCA versione a keystore/senhas:
+# atualizações por cima só instalam se assinadas com a mesma chave.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/workspace/android-sdk}}"
+if [ -d "$SDK/jdk" ]; then export JAVA_HOME="$SDK/jdk"; fi
+export PATH="${JAVA_HOME:-}/bin:$PATH"
+BT="$SDK/build-tools/34.0.0"
+ANDROID_JAR="$SDK/platforms/android-34/android.jar"
+VERSION_CODE="${VERSION_CODE:-5}"
+VERSION_NAME="${VERSION_NAME:-1.4}"
+OUT_APK="${OUT_APK:-build/ZeraDisco.apk}"
+mkdir -p build/gen build/classes build/dex "$(dirname "$OUT_APK")"
+
+# Seed inicial: o arquivo real é local/ignorado; sem ele, usa o exemplo genérico.
+SEED="app/src/main/java/br/com/primecell/registrodealbuns/SeedData.java"
+if [ ! -f "$SEED" ]; then cp "$SEED.example" "$SEED"; fi
+
+# 1) recursos
+"$BT/aapt2" compile --dir app/src/main/res -o build/res.zip
+"$BT/aapt2" link -o build/unsigned.apk \
+  -I "$ANDROID_JAR" \
+  --manifest app/src/main/AndroidManifest.xml \
+  --java build/gen \
+  --min-sdk-version 26 --target-sdk-version 34 \
+  --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
+  -A app/src/main/assets \
+  build/res.zip
+
+# 2) código Java -> .class -> classes.dex
+find app/src/main/java build/gen -name '*.java' > build/sources.txt
+javac -encoding UTF-8 -source 8 -target 8 \
+  -classpath "$ANDROID_JAR" -d build/classes @build/sources.txt
+"$BT/d8" --lib "$ANDROID_JAR" --min-api 26 --output build/dex \
+  $(find build/classes -name '*.class')
+
+# 3) junta o dex no APK e alinha
+cp build/dex/classes.dex build/classes.dex
+cd build && zip -q unsigned.apk classes.dex && cd ..
+"$BT/zipalign" -f 4 build/unsigned.apk build/aligned.apk
+
+# 4) assinatura (credenciais só no keystore.properties local, ignorado)
+STORE_FILE="registro.keystore"; STORE_PASS=""; KEY_ALIAS="registro"; KEY_PASS=""
+if [ -f keystore.properties ]; then
+  STORE_FILE=$(sed -n 's/^storeFile=//p' keystore.properties)
+  STORE_PASS=$(sed -n 's/^storePassword=//p' keystore.properties)
+  KEY_ALIAS=$(sed -n 's/^keyAlias=//p' keystore.properties)
+  KEY_PASS=$(sed -n 's/^keyPassword=//p' keystore.properties)
+fi
+if [ ! -f "$STORE_FILE" ]; then
+  STORE_PASS="${STORE_PASS:-zeradisco-dev}"
+  KEY_PASS="${KEY_PASS:-$STORE_PASS}"
+  keytool -genkeypair -keystore "$STORE_FILE" \
+    -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
+    -storepass "$STORE_PASS" -keypass "$KEY_PASS" \
+    -dname "CN=ZeraDisco, C=BR"
+  echo "Keystore de desenvolvimento gerada em $STORE_FILE (não versione)."
+fi
+if [ -z "$STORE_PASS" ]; then
+  echo "Erro: defina storePassword em keystore.properties (veja o .example)." >&2
+  exit 1
+fi
+"$BT/apksigner" sign --ks "$STORE_FILE" \
+  --ks-pass "pass:$STORE_PASS" --key-pass "pass:${KEY_PASS:-$STORE_PASS}" \
+  --out "$OUT_APK" build/aligned.apk
+
+echo "APK pronto: $OUT_APK"
+"$BT/apksigner" verify --verbose "$OUT_APK" | sed -n '1,5p'
+"$BT/aapt2" dump badging "$OUT_APK" | sed -n '1,5p'
+ls -lh "$OUT_APK"

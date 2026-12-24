@@ -1,0 +1,31 @@
+# Build
+/build/
+*.apk
+*.aab
+*.dex
+*.class
+
+# Assinatura — NUNCA versionar chave nem senhas
+*.keystore
+*.jks
+keystore.properties
+local.properties
+.env
+.env.*
+
+# Dados pessoais / locais (seed pessoal e gerador com dados reais)
+/gerar_seed.py
+app/src/main/java/br/com/primecell/registrodealbuns/SeedData.java
+/local/
+registro.json
+*.backup.json
+
+# Capas/fotos baixadas localmente (direitos de terceiros; o app baixa em uso)
+app/src/main/assets/covers/*.jpg
+app/src/main/assets/covers/*.png
+!app/src/main/assets/covers/.gitkeep
+
+# Sistema/editor
+.DS_Store
+.idea/
+*.iml
