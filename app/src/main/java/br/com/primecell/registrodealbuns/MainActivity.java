@@ -119,6 +119,7 @@ public class MainActivity extends Activity {
     String streamingService = "archivetune"; // archivetune | ytmusic | spotify
     final Set<String> removedItems = Collections.newSetFromMap(new ConcurrentHashMap<>()); // álbuns removidos à mão não voltam sozinhos
     long lastAutoCompleteTs = 0;
+    final Set<String> expandedShelfBands = new HashSet<>(); // prateleira Conquistas: bandas ampliadas
     String statsJson = ""; // cache das estatísticas do ListenBrainz (Perfil)
     boolean statsLoading = false;
     boolean autoSync = true; boolean syncing = false; int mainTab = 0;
@@ -137,6 +138,7 @@ public class MainActivity extends Activity {
         load();
         if (!started) { showWelcome(); return; }
         showMain(0); // abre no Início (Descobertas fica visível ali)
+        autoComplete(false); // completa banda parcial/capas (freio de 6h)
         // Sincronização automática ao abrir e a cada 5 min com o app aberto (desligável).
         if (autoSync && !lbUser.isEmpty()) syncListenBrainz(lbUser, null, true);
         autoHandler.postDelayed(autoRunnable, 5L*60*1000);
@@ -736,9 +738,11 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(icon(iconKind, iconColor, sp + 5));
         TextView t = text(title, sp, TEXT, true);
+        t.setIncludeFontPadding(true);
+        t.setPadding(0, dp(2), 0, dp(2));
         t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         row.addView(t);
-        row.setPadding(0, dp(8), 0, dp(10));
+        row.setPadding(0, dp(12), 0, dp(10));
         return row;
     }
     static void drawCup(Canvas c, float cx, float cy, float r, int color, Paint p) {
@@ -1743,7 +1747,7 @@ public class MainActivity extends Activity {
         for(Band b:bands){ if(bandEarned(b))masters++;
             for(Album a:b.albums){albumTotal++; if(albumEarned(a))albumGot++;} }
         LinearLayout salaTitle=sectionTitle("trophy",ACCENT,"Sala de Troféus",22);
-        salaTitle.setPadding(0,0,0,0); root.addView(salaTitle);
+        root.addView(salaTitle);
         TextView sub=text(masters+" Platina"+(masters==1?"":"s")+" • "+albumGot+" de "+albumTotal
             +" Discos de Ouro",14,MUTED,false);
         sub.setPadding(0,dp(3),0,dp(14)); root.addView(sub);
@@ -1830,43 +1834,85 @@ public class MainActivity extends Activity {
             }
             hs.addView(shelf); root.addView(hs);
         }
-        // Prateleira por banda
+        // Prateleira por banda: um card resumido por artista; apertar amplia
+        // no lugar (Platina + álbuns daquela banda), apertar de novo recolhe.
         root.addView(sectionTitle("music",ACCENT,"Prateleira por banda",18));
         for(Band b:bands){
-            TextView bh=text(b.name,16,TEXT,true);
-            bh.setMaxLines(2); bh.setPadding(0,dp(6),0,dp(8)); root.addView(bh);
+            final Band fb=b;
+            boolean expanded=expandedShelfBands.contains(normKey(b.name));
+            LinearLayout c=card();
+            LinearLayout r=new LinearLayout(this); r.setGravity(Gravity.CENTER_VERTICAL);
+            r.addView(bandAvatar(b,52));
+            LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL);
+            col.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
+            TextView nm=text(b.name,17,TEXT,true); nm.setMaxLines(2); col.addView(nm);
+            col.addView(achievementsSummary(b));
+            int bp=pct(heardTracks(b),totalTracks(b));
+            col.addView(text(b.albums.size()+" álbuns • "+bp+"% da discografia ouvida",12,MUTED,false));
+            r.addView(col);
+            IconView chev=icon("chevron",ACCENT,20);
+            ((LinearLayout.LayoutParams)chev.getLayoutParams()).rightMargin=0;
+            if(expanded) chev.setRotation(90);
+            r.addView(chev);
+            c.addView(r);
+            c.addView(bar(bp,bandEarned(b)?ACCENT:BLUE));
+            c.setContentDescription(b.name+": "+(expanded?"recolher":"ampliar")+" conquistas");
+            c.setOnClickListener(v->{
+                String k=normKey(fb.name);
+                if(!expandedShelfBands.remove(k)) expandedShelfBands.add(k);
+                refreshCurrent();
+            });
+            root.addView(c);
+            if(!expanded) continue;
+            // detalhe ampliado da banda
+            if(bandEarned(b)){
+                LinearLayout pc=card();
+                LinearLayout pr=new LinearLayout(this); pr.setGravity(Gravity.CENTER_VERTICAL);
+                pr.addView(medal(84,b));
+                LinearLayout pcol=new LinearLayout(this); pcol.setOrientation(LinearLayout.VERTICAL);
+                pcol.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
+                pcol.addView(platinaPill());
+                pcol.addView(text(b.trophyAt.isEmpty()?"Discografia completa"
+                    :"Conquistada em "+formatDate(b.trophyAt),13,MUTED,false));
+                pr.addView(pcol); pc.addView(pr);
+                LinearLayout share=shareButton();
+                share.setOnClickListener(v->shareAchievement(fb,null));
+                pc.addView(share);
+                pc.setOnClickListener(v->showCelebration(fb,null,"PLATINA!",
+                    "Discografia completa: "+fb.name,fb.trophyAt));
+                root.addView(pc);
+            }
             for(Album a:b.albums){
                 boolean has=albumEarned(a);
-                int heard=heardTracks(a),total=a.tracks.size(),p=pct(heard,total);
-                LinearLayout c=card();
-                LinearLayout r=new LinearLayout(this); r.setGravity(Gravity.CENTER_VERTICAL);
-                r.addView(coverView(a.cover,slug(b.name)+"__"+slug(a.title)+".jpg",a.title,48));
-                LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL);
-                col.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
+                int heard=heardTracks(a),total=a.tracks.size(),pp=pct(heard,total);
+                LinearLayout ac=card();
+                LinearLayout ar=new LinearLayout(this); ar.setGravity(Gravity.CENTER_VERTICAL);
+                ar.addView(coverView(a.cover,slug(b.name)+"__"+slug(a.title)+".jpg",a.title,48));
+                LinearLayout acol=new LinearLayout(this); acol.setOrientation(LinearLayout.VERTICAL);
+                acol.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
                 LinearLayout nmRow=new LinearLayout(this); nmRow.setGravity(Gravity.CENTER_VERTICAL);
                 if(!has){ IconView lk=icon("lock",MUTED,15);
                     ((LinearLayout.LayoutParams)lk.getLayoutParams()).rightMargin=dp(6); nmRow.addView(lk); }
-                TextView nm=text(a.title+(a.year>0?" ("+a.year+")":""),15,has?TEXT:MUTED,true);
-                nm.setMaxLines(2); nmRow.addView(nm); col.addView(nmRow);
-                col.addView(text(has?(a.trophyAt.isEmpty()?"Disco de Ouro"
+                TextView anm=text(a.title+(a.year>0?" ("+a.year+")":""),15,has?TEXT:MUTED,true);
+                anm.setMaxLines(2); nmRow.addView(anm); acol.addView(nmRow);
+                acol.addView(text(has?(a.trophyAt.isEmpty()?"Disco de Ouro"
                     :"Disco de Ouro em "+formatDate(a.trophyAt))
-                    :heard+" de "+total+" faixas • "+p+"%",13,MUTED,false));
-                r.addView(col);
-                if(has) r.addView(trophyIcon(false,44));
-                c.addView(r);
-                if(has){ final Band fb2=b; final Album fa2=a;
+                    :heard+" de "+total+" faixas • "+pp+"%",13,MUTED,false));
+                ar.addView(acol);
+                if(has) ar.addView(trophyIcon(false,44));
+                ac.addView(ar);
+                if(has){ final Album fa2=a;
                     LinearLayout share=shareButton();
-                    share.setOnClickListener(v->shareAchievement(fb2,fa2));
-                    c.addView(share); }
-                c.addView(bar(p,has?ACCENT:BLUE));
-                if(has) c.setOnClickListener(v->showCelebration(b,a,"Disco de Ouro conquistado!",
-                    a.title+" — "+b.name,a.trophyAt));
-                root.addView(c);
+                    share.setOnClickListener(v->shareAchievement(fb,fa2));
+                    ac.addView(share); }
+                ac.addView(bar(pp,has?ACCENT:BLUE));
+                if(has) ac.setOnClickListener(v->showCelebration(fb,a,"Disco de Ouro conquistado!",
+                    a.title+" — "+fb.name,a.trophyAt));
+                root.addView(ac);
             }
             if(!bandEarned(b)){
-                int p=pct(heardTracks(b),totalTracks(b));
                 int rem=totalTracks(b)-heardTracks(b);
-                TextView t=text("Platina de "+b.name+": "+p+"% • faltam "+rem
+                TextView t=text("Platina de "+b.name+": "+bp+"% • faltam "+rem
                     +(rem==1?" faixa":" faixas"),13,MUTED,false);
                 t.setPadding(0,0,0,dp(10)); root.addView(t);
             }
@@ -2998,7 +3044,7 @@ public class MainActivity extends Activity {
             if (bandEarned(b)) abPlat++;
             for (Album a : b.albums) if (albumEarned(a)) abGold++;
         }
-        TextView abTxt = text("ZeraDisco — versão 1.12\n"
+        TextView abTxt = text("ZeraDisco — versão 1.13\n"
                 + "Seu registro: " + bands.size() + (bands.size() == 1 ? " banda" : " bandas")
                 + " • " + abAlbums + " álbuns • " + abHeard + " de " + abTracks + " faixas ouvidas\n"
                 + "Conquistas: " + abGold + (abGold == 1 ? " Disco de Ouro" : " Discos de Ouro")
@@ -3122,6 +3168,15 @@ public class MainActivity extends Activity {
     }
 
     // ---------- sincronização ListenBrainz ----------
+    /** Nome limpo do álbum: fora sufixo de reedição ("[2001 Remaster]",
+     *  "(Deluxe Edition)", "- Remastered" etc.); a edição original fica. */
+    static String cleanAlbumTitle(String s) {
+        if (s == null) return "";
+        String t = s.replaceAll("(?i)\\s*[\\(\\[][^\\)\\]]*(remaster|deluxe|special|bonus|expanded|anniversary|collector|edition|version|mix|stereo|mono)[^\\)\\]]*[\\)\\]]", "");
+        t = t.replaceAll("(?i)\\s*-\\s*(remaster(ed)?|deluxe|special|bonus|expanded|anniversary|collector).*", "");
+        return t.replaceAll("\\s+", " ").trim();
+    }
+
     static String normKey(String s) {
         String n = Normalizer.normalize(s == null ? "" : s, Normalizer.Form.NFD)
                 .replaceAll("\\p{M}", "").toLowerCase(Locale.US);
@@ -3153,7 +3208,7 @@ public class MainActivity extends Activity {
                             + (maxTs > 0 ? "&max_ts=" + maxTs : "");
                     HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
                     conn.setConnectTimeout(15000); conn.setReadTimeout(20000);
-                    conn.setRequestProperty("User-Agent", "ZeraDisco/1.12 (Android)");
+                    conn.setRequestProperty("User-Agent", "ZeraDisco/1.13 (Android)");
                     int code = conn.getResponseCode();
                     if (code == 404) { error = "Usuário \"" + user + "\" não encontrado no ListenBrainz. Confira o nome."; break; }
                     if (code != 200) { error = "O ListenBrainz respondeu com erro (" + code + "). Tente de novo mais tarde."; break; }
@@ -3324,7 +3379,7 @@ public class MainActivity extends Activity {
     // ---------- APIs públicas de música (discografia e capas) ----------
     // MusicBrainz + Cover Art Archive primeiro; iTunes como reserva automática;
     // Deezer como última tentativa para imagem da banda. Sem chave/senha.
-    static final String UA = "ZeraDisco/1.12 (Android)";
+    static final String UA = "ZeraDisco/1.13 (Android)";
     static long lastMbCall = 0;
 
     File coversDir() {
@@ -3580,6 +3635,45 @@ public class MainActivity extends Activity {
                     }
                     if (id > 0) band = importFromItunes(hit.name, id, progress);
                 }
+                // MB fora do ar ou parcial (catálogo grande): completa com o
+                // iTunes, unindo sem duplicar e sem importar homônimo.
+                if (band == null || band.albums.size() < 3) {
+                    long id = hit.itunesId;
+                    if (id == 0) {
+                        List<ArtistHit> exact = new ArrayList<>();
+                        for (ArtistHit alt : searchArtistsItunes(hit.name))
+                            if (normKey(alt.name).equals(normKey(hit.name))) exact.add(alt);
+                        if (exact.size() == 1) id = exact.get(0).itunesId;
+                        else if (exact.size() > 1 && band != null && !band.albums.isEmpty()) {
+                            Set<String> mine = new HashSet<>();
+                            for (Album a : band.albums) mine.add(normKey(a.title));
+                            int bestOv = 0; boolean tie = false;
+                            for (ArtistHit alt : exact) {
+                                Band cand = importFromItunes(hit.name, alt.itunesId, progress, false);
+                                int ov = 0;
+                                if (cand != null) for (Album a : cand.albums)
+                                    if (mine.contains(normKey(a.title))) ov++;
+                                if (ov > bestOv) { bestOv = ov; id = alt.itunesId; tie = false; }
+                                else if (ov == bestOv && ov > 0) tie = true;
+                            }
+                            if (tie) id = 0;
+                        }
+                    }
+                    if (id > 0) {
+                        Band extra = importFromItunes(hit.name, id, progress);
+                        if (extra != null && !extra.albums.isEmpty()) {
+                            if (band == null || band.albums.isEmpty()) band = extra;
+                            else {
+                                Set<String> mine = new HashSet<>();
+                                for (Album a : band.albums) mine.add(normKey(a.title));
+                                for (Album a : extra.albums)
+                                    if (mine.add(normKey(a.title))) band.albums.add(a);
+                                Collections.sort(band.albums,
+                                        Comparator.comparingInt(a -> a.year == 0 ? 9999 : a.year));
+                            }
+                        }
+                    }
+                }
                 if (band != null && !band.albums.isEmpty()) {
                     progress.update("Baixando imagem da banda…");
                     band.image = fetchBandImage(band.name);
@@ -3648,19 +3742,28 @@ public class MainActivity extends Activity {
 
     Band importFromMb(ArtistHit hit, Progress progress, boolean downloadCovers) throws Exception {
         progress.update("Buscando discografia no MusicBrainz…");
-        String url = "https://musicbrainz.org/ws/2/release-group/?artist=" + hit.mbid
-                + "&type=album&fmt=json&limit=100";
-        JSONObject root = new JSONObject(httpGet(url, true));
-        JSONArray groups = root.optJSONArray("release-groups");
-        if (groups == null) return null;
+        // paginado: artista com catálogo grande passa de 100 release-groups
+        // (singles, live, coletâneas contam no total) e a 1ª página sozinha
+        // trazia só um pedaço da discografia de estúdio.
         List<JSONObject> studio = new ArrayList<>();
-        for (int i = 0; i < groups.length(); i++) {
-            JSONObject g = groups.getJSONObject(i);
-            if (!"Album".equals(g.optString("primary-type"))) continue;
-            JSONArray sec = g.optJSONArray("secondary-types");
-            if (sec != null && sec.length() > 0) continue; // fora live, coletânea etc.
-            studio.add(g);
+        int offset = 0;
+        while (true) {
+            String url = "https://musicbrainz.org/ws/2/release-group/?artist=" + hit.mbid
+                    + "&type=album&fmt=json&limit=100&offset=" + offset;
+            JSONObject root = new JSONObject(httpGet(url, true));
+            JSONArray groups = root.optJSONArray("release-groups");
+            if (groups == null || groups.length() == 0) break;
+            for (int i = 0; i < groups.length(); i++) {
+                JSONObject g = groups.getJSONObject(i);
+                if (!"Album".equals(g.optString("primary-type"))) continue;
+                JSONArray sec = g.optJSONArray("secondary-types");
+                if (sec != null && sec.length() > 0) continue; // fora live, coletânea etc.
+                studio.add(g);
+            }
+            offset += groups.length();
+            if (offset >= root.optInt("release-group-count", offset)) break;
         }
+        if (studio.isEmpty()) return null;
         Collections.sort(studio, Comparator.comparing(
                 g -> g.optString("first-release-date", "9999")));
         Band band = new Band(); band.name = hit.name;
@@ -3668,7 +3771,7 @@ public class MainActivity extends Activity {
         int n = 0;
         for (JSONObject g : studio) {
             if (band.albums.size() >= 40) break;
-            String title = g.optString("title");
+            String title = cleanAlbumTitle(g.optString("title"));
             if (title.isEmpty() || !seen.add(normKey(title))) continue;
             n++;
             progress.update("Álbum " + n + " de " + studio.size() + ": " + title + "…");
@@ -3744,6 +3847,8 @@ public class MainActivity extends Activity {
                     || low.contains("greatest hit") || low.contains("best of")
                     || low.contains("lost not forgotten") || low.contains("archives")
                     || low.contains("demos") || low.contains("instrumental versions")
+                    || low.contains("collection") || low.contains("album set")
+                    || low.contains("original masters") || low.contains("anniversary")
                     || relYear > maxYear
                     || a.optInt("trackCount", 0) < 4) continue;
             String base = normKey(name.replaceAll("\\(.*?\\)|\\[.*?\\]", " "));
@@ -3760,8 +3865,7 @@ public class MainActivity extends Activity {
         for (JSONObject a : albums) {
             if (band.albums.size() >= 40) break;
             n++;
-            String title = a.optString("collectionName")
-                    .replaceAll("\\s*\\((Deluxe|Special|Bonus|Expanded|Remastered)[^)]*\\)", "").trim();
+            String title = cleanAlbumTitle(a.optString("collectionName"));
             progress.update("Álbum " + n + " de " + albums.size() + ": " + title + "…");
             Album al = new Album(); al.title = title;
             String date = a.optString("releaseDate", "");
@@ -3889,6 +3993,40 @@ public class MainActivity extends Activity {
                         if(best==null) continue;
                         if(hits.size()>1 && (tie || bestOverlap==0)) continue; // homônimo incerto
                         Band cand=fetched.get(best);
+                        // banda parcial: prefere a discografia de estúdio do
+                        // MusicBrainz (paginada) à lista do iTunes, que mistura
+                        // coletâneas; homônimo só com sobreposição ou nome único.
+                        if(b.albums.size()*2 < cand.albums.size()){
+                            try{
+                                List<ArtistHit> mbHits=new ArrayList<>();
+                                for(ArtistHit h:searchArtistsMb(b.name))
+                                    if(normKey(h.name).equals(normKey(b.name))) mbHits.add(h);
+                                Band mbBest=null; int mbOv=-1; boolean mbTie=false;
+                                for(ArtistHit h:mbHits){
+                                    Band mc=importFromMb(h,m->{},false);
+                                    if(mc==null||mc.albums.isEmpty()) continue;
+                                    int ov=0;
+                                    for(Album a:mc.albums) if(mine.contains(normKey(a.title))) ov++;
+                                    if(ov>mbOv){mbOv=ov;mbBest=mc;mbTie=false;}
+                                    else if(ov==mbOv) mbTie=true;
+                                }
+                                if(mbBest!=null && !mbTie && (mbOv>0 || mbHits.size()==1))
+                                    cand=mbBest;
+                            }catch(Exception e){ android.util.Log.w("ZeraDisco","autoComplete MB: "+b.name,e); }
+                        }
+                        // banda vazia ou parcial (importação que trouxe 1 álbum):
+                        // completa a discografia inteira, não só lançamentos novos.
+                        boolean partial = b.albums.size() * 2 < cand.albums.size();
+                        // nome com sufixo de reedição vira o nome limpo, sem
+                        // mexer em marcações nem na capa já baixada
+                        for(Album a:b.albums){
+                            String clean=cleanAlbumTitle(a.title);
+                            if(!clean.isEmpty() && !clean.equals(a.title)
+                                    && !mine.contains(normKey(clean))){
+                                mine.remove(normKey(a.title));
+                                a.title=clean; mine.add(normKey(clean)); changed=true;
+                            }
+                        }
                         for(Album ca:cand.albums){
                             if(mine.contains(normKey(ca.title))) {
                                 // completa faixas de álbum manual vazio, sem mexer em marcações
@@ -3903,8 +4041,8 @@ public class MainActivity extends Activity {
                                 continue;
                             }
                             if(removedItems.contains(normKey(b.name)+"|"+normKey(ca.title))) continue;
-                            if(newest>0 && ca.year<=newest) continue; // só lançamento posterior
-                            if(newest==0 && !b.albums.isEmpty()) continue;
+                            if(!partial && newest>0 && ca.year<=newest) continue; // só lançamento posterior
+                            if(!partial && newest==0 && !b.albums.isEmpty()) continue;
                             b.albums.add(ca); mine.add(normKey(ca.title)); changed=true;
                         }
                         Collections.sort(b.albums,Comparator.comparingInt(a->a.year==0?9999:a.year));

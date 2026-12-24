@@ -34,7 +34,7 @@ sem repetir álbum e sem perder o fio de onde parou.
   artista não é importado sem confirmação pela sobreposição de faixas).
 - **Menu inferior** — **Início** (anel da coleção, card "Continue de onde
   parou", Sala de Troféus resumida com medalha de Platina, próximo troféu e
-  Descobertas), **Bandas**, **Conquistas** (Sala de Troféus completa) e
+  Descobertas), **Bandas**, **Conquistas** (Sala de Troféus completa, com prateleira resumida por banda: toque no artista para ampliar as conquistas dele) e
   **Perfil** (só estatísticas: músicas ouvidas no total pelo ListenBrainz,
   faixas marcadas, gênero/banda/álbum/música mais ouvidos e progresso por
   banda). Sem abas em cima; configurações ficam na engrenagem. Deslize o
@@ -43,10 +43,13 @@ sem repetir álbum e sem perder o fio de onde parou.
 - **▶ Play por faixa** — cada música tem botão de play separado que abre a
   busca banda + música no seu serviço (ArchiveTune por padrão; YouTube Music
   ou Spotify em Configurações → Onde ouvir), sem marcar nada.
-- **Capas e discografia automáticas** — ao adicionar banda, álbum ou música
-  e na sincronização, o app completa capas, imagens e faixas faltantes e
-  álbuns novos (só lançamento posterior ao mais novo da banda entra sozinho;
-  homônimo de outro artista não entra; item removido à mão não volta).
+- **Capas e discografia automáticas** — ao adicionar um artista, a
+  discografia de estúdio completa entra logo (MusicBrainz paginado, iTunes
+  como reserva, sem sufixo de reedição no nome e sem duplicar edição). Ao
+  abrir e na sincronização, o app completa capas, imagens e faixas faltantes,
+  álbuns novos e banda que ficou parcial (só lançamento posterior ao mais
+  novo entra sozinho numa banda completa; homônimo de outro artista não
+  entra; item removido à mão não volta).
 - **Backup** — exportar/importar o registro em JSON (inclui itens removidos,
   serviço de streaming e sincronização automática; arquivo inválido não
   altera o registro).
@@ -113,7 +116,7 @@ Requisitos: **JDK 17** e **Android SDK** com `build-tools 34` e
 
 ```bash
 export ANDROID_SDK_ROOT=/caminho/do/seu/android-sdk
-OUT_APK=build/ZeraDisco-v1.12.apk ./build.sh   # APK com a versão no nome
+OUT_APK=build/ZeraDisco-v1.13.apk ./build.sh   # APK com a versão no nome
 ```
 
 Assinatura: copie `keystore.properties.example` para `keystore.properties`
@@ -130,7 +133,7 @@ terceiros); o app as busca em uso e guarda em cache local.
 ## Instalar
 
 Envie o APK para o celular (o arquivo leva a versão no nome, por exemplo
-`ZeraDisco-v1.12.apk`; a compilação pública limpa usa o sufixo `-publico`),
+`ZeraDisco-v1.13.apk`; a compilação pública limpa usa o sufixo `-publico`),
 toque no arquivo e confirme (permita "instalar aplicativos desconhecidos"
 se o Android pedir). Na primeira abertura, escolha
 o registro de exemplo ou comece do zero. Atualizações instalam **por cima**,
