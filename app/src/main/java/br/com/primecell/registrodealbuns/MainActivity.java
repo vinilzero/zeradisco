@@ -488,17 +488,48 @@ public class MainActivity extends Activity {
         sv.setBackgroundColor(BG);
         sv.addView(content);
         // Guarda a posição enquanto rola e restaura ao reconstruir a tela
-        // (ampliar/recolher, abrir banda/álbum, voltar um nível, refresh).
-        sv.setOnScrollChangeListener((v, x, y, ox, oy) -> savedScroll.put(key, y));
+        // (abrir banda/álbum, voltar um nível, refresh). A restauração não
+        // pode confiar num único layout: no primeiro, o pager ainda pode
+        // não ter fixado larguras/alturas e o scrollTo é "clampado" para
+        // perto do topo — e o listener gravava esse valor por cima da
+        // posição salva, perdendo-a de vez (bug da prateleira na v1.14).
+        // Por isso: enquanto restaura, o listener não grava; e a tentativa
+        // se repete nos layouts seguintes até alcançar a posição (ou até
+        // o conteúdo provar que é mais curto que ela).
         int y = savedScroll.getOrDefault(key, 0);
+        boolean[] restoring = {y > 0};
+        sv.setOnScrollChangeListener((v, x, yy, ox, oy) -> {
+            if (!restoring[0]) savedScroll.put(key, yy);
+        });
         if (y > 0) {
-            sv.getViewTreeObserver().addOnGlobalLayoutListener(
+            int[] attempts = {0};
+            android.view.ViewTreeObserver.OnGlobalLayoutListener[] holder =
+                new android.view.ViewTreeObserver.OnGlobalLayoutListener[1];
+            holder[0] =
                 new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
                     @Override public void onGlobalLayout() {
-                        sv.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                        attempts[0]++;
                         sv.scrollTo(0, y);
+                        int maxScroll = Math.max(0,
+                            content.getHeight() - sv.getHeight());
+                        boolean reached = sv.getScrollY() >= Math.min(y, maxScroll)
+                            && maxScroll >= y;
+                        if (reached || attempts[0] >= 12) {
+                            sv.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                            sv.post(() -> restoring[0] = false);
+                        }
                     }
-                });
+                };
+            sv.getViewTreeObserver().addOnGlobalLayoutListener(holder[0]);
+            // Se os layouts seguintes não vierem (conteúdo mais curto que a
+            // posição salva), encerra a restauração mesmo assim para o
+            // listener voltar a guardar a rolagem do usuário.
+            sv.postDelayed(() -> {
+                if (restoring[0]) {
+                    sv.getViewTreeObserver().removeOnGlobalLayoutListener(holder[0]);
+                    restoring[0] = false;
+                }
+            }, 800);
         }
         return sv;
     }
@@ -1758,6 +1789,70 @@ public class MainActivity extends Activity {
         return root;
     }
 
+    /** Detalhe ampliado de uma banda na prateleira de Conquistas
+     *  (Platina + álbuns). Montado sob demanda e inserido logo abaixo do
+     *  card resumido; ampliar/recolher só alterna a visibilidade deste
+     *  container, sem reconstruir a página — assim o card fica onde
+     *  estava na tela e a rolagem não volta para o começo. */
+    LinearLayout buildShelfDetail(Band b){
+        LinearLayout detail=new LinearLayout(this);
+        detail.setOrientation(LinearLayout.VERTICAL);
+        int bp=pct(heardTracks(b),totalTracks(b));
+        // detalhe ampliado da banda
+        if(bandEarned(b)){
+            LinearLayout pc=card();
+            LinearLayout pr=new LinearLayout(this); pr.setGravity(Gravity.CENTER_VERTICAL);
+            pr.addView(medal(84,b));
+            LinearLayout pcol=new LinearLayout(this); pcol.setOrientation(LinearLayout.VERTICAL);
+            pcol.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
+            pcol.addView(platinaPill());
+            pcol.addView(text(b.trophyAt.isEmpty()?"Discografia completa"
+                :"Conquistada em "+formatDate(b.trophyAt),13,MUTED,false));
+            pr.addView(pcol); pc.addView(pr);
+            LinearLayout share=shareButton();
+            share.setOnClickListener(v->shareAchievement(b,null));
+            pc.addView(share);
+            pc.setOnClickListener(v->showCelebration(b,null,"PLATINA!",
+                "Discografia completa: "+b.name,b.trophyAt));
+            detail.addView(pc);
+        }
+        for(Album a:b.albums){
+            boolean has=albumEarned(a);
+            int heard=heardTracks(a),total=a.tracks.size(),pp=pct(heard,total);
+            LinearLayout ac=card();
+            LinearLayout ar=new LinearLayout(this); ar.setGravity(Gravity.CENTER_VERTICAL);
+            ar.addView(coverView(a.cover,slug(b.name)+"__"+slug(a.title)+".jpg",a.title,48));
+            LinearLayout acol=new LinearLayout(this); acol.setOrientation(LinearLayout.VERTICAL);
+            acol.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
+            LinearLayout nmRow=new LinearLayout(this); nmRow.setGravity(Gravity.CENTER_VERTICAL);
+            if(!has){ IconView lk=icon("lock",MUTED,15);
+                ((LinearLayout.LayoutParams)lk.getLayoutParams()).rightMargin=dp(6); nmRow.addView(lk); }
+            TextView anm=text(a.title+(a.year>0?" ("+a.year+")":""),15,has?TEXT:MUTED,true);
+            anm.setMaxLines(2); nmRow.addView(anm); acol.addView(nmRow);
+            acol.addView(text(has?(a.trophyAt.isEmpty()?"Disco de Ouro"
+                :"Disco de Ouro em "+formatDate(a.trophyAt))
+                :heard+" de "+total+" faixas • "+pp+"%",13,MUTED,false));
+            ar.addView(acol);
+            if(has) ar.addView(trophyIcon(false,44));
+            ac.addView(ar);
+            if(has){ final Album fa2=a;
+                LinearLayout share=shareButton();
+                share.setOnClickListener(v->shareAchievement(b,fa2));
+                ac.addView(share); }
+            ac.addView(bar(pp,has?ACCENT:BLUE));
+            if(has) ac.setOnClickListener(v->showCelebration(b,a,"Disco de Ouro conquistado!",
+                a.title+" — "+b.name,a.trophyAt));
+            detail.addView(ac);
+        }
+        if(!bandEarned(b)){
+            int rem=totalTracks(b)-heardTracks(b);
+            TextView t=text("Platina de "+b.name+": "+bp+"% • faltam "+rem
+                +(rem==1?" faixa":" faixas"),13,MUTED,false);
+            t.setPadding(0,0,0,dp(10)); detail.addView(t);
+        }
+        return detail;
+    }
+
     LinearLayout buildTrophiesPage(){
         LinearLayout root=rootLayout(); root.setPadding(dp(16),dp(10),dp(16),dp(24));
         int masters=0,albumGot=0,albumTotal=0;
@@ -1874,65 +1969,30 @@ public class MainActivity extends Activity {
             c.addView(r);
             c.addView(bar(bp,bandEarned(b)?ACCENT:BLUE));
             c.setContentDescription(b.name+": "+(expanded?"recolher":"ampliar")+" conquistas");
+            root.addView(c);
+            // Container do detalhe logo abaixo do card: ampliar/recolher
+            // só alterna visibilidade (montando o detalhe na 1ª vez), SEM
+            // refreshCurrent/showMain — reconstruir a página criava um
+            // ScrollView novo no topo e jogava a tela para o começo de
+            // Conquistas, mesmo com guardar/restaurar scrollY.
+            LinearLayout detail=new LinearLayout(this);
+            detail.setOrientation(LinearLayout.VERTICAL);
+            detail.setVisibility(expanded?View.VISIBLE:View.GONE);
+            if(expanded) detail.addView(buildShelfDetail(fb));
+            root.addView(detail);
             c.setOnClickListener(v->{
                 String k=normKey(fb.name);
-                if(!expandedShelfBands.remove(k)) expandedShelfBands.add(k);
-                refreshCurrent();
+                boolean nowExpanded;
+                if(expandedShelfBands.remove(k)) nowExpanded=false;
+                else { expandedShelfBands.add(k); nowExpanded=true; }
+                if(nowExpanded && detail.getChildCount()==0)
+                    detail.addView(buildShelfDetail(fb));
+                detail.setVisibility(nowExpanded?View.VISIBLE:View.GONE);
+                chev.setRotation(nowExpanded?90:0);
+                c.setContentDescription(fb.name+": "
+                    +(nowExpanded?"recolher":"ampliar")+" conquistas");
             });
-            root.addView(c);
             if(!expanded) continue;
-            // detalhe ampliado da banda
-            if(bandEarned(b)){
-                LinearLayout pc=card();
-                LinearLayout pr=new LinearLayout(this); pr.setGravity(Gravity.CENTER_VERTICAL);
-                pr.addView(medal(84,b));
-                LinearLayout pcol=new LinearLayout(this); pcol.setOrientation(LinearLayout.VERTICAL);
-                pcol.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
-                pcol.addView(platinaPill());
-                pcol.addView(text(b.trophyAt.isEmpty()?"Discografia completa"
-                    :"Conquistada em "+formatDate(b.trophyAt),13,MUTED,false));
-                pr.addView(pcol); pc.addView(pr);
-                LinearLayout share=shareButton();
-                share.setOnClickListener(v->shareAchievement(fb,null));
-                pc.addView(share);
-                pc.setOnClickListener(v->showCelebration(fb,null,"PLATINA!",
-                    "Discografia completa: "+fb.name,fb.trophyAt));
-                root.addView(pc);
-            }
-            for(Album a:b.albums){
-                boolean has=albumEarned(a);
-                int heard=heardTracks(a),total=a.tracks.size(),pp=pct(heard,total);
-                LinearLayout ac=card();
-                LinearLayout ar=new LinearLayout(this); ar.setGravity(Gravity.CENTER_VERTICAL);
-                ar.addView(coverView(a.cover,slug(b.name)+"__"+slug(a.title)+".jpg",a.title,48));
-                LinearLayout acol=new LinearLayout(this); acol.setOrientation(LinearLayout.VERTICAL);
-                acol.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
-                LinearLayout nmRow=new LinearLayout(this); nmRow.setGravity(Gravity.CENTER_VERTICAL);
-                if(!has){ IconView lk=icon("lock",MUTED,15);
-                    ((LinearLayout.LayoutParams)lk.getLayoutParams()).rightMargin=dp(6); nmRow.addView(lk); }
-                TextView anm=text(a.title+(a.year>0?" ("+a.year+")":""),15,has?TEXT:MUTED,true);
-                anm.setMaxLines(2); nmRow.addView(anm); acol.addView(nmRow);
-                acol.addView(text(has?(a.trophyAt.isEmpty()?"Disco de Ouro"
-                    :"Disco de Ouro em "+formatDate(a.trophyAt))
-                    :heard+" de "+total+" faixas • "+pp+"%",13,MUTED,false));
-                ar.addView(acol);
-                if(has) ar.addView(trophyIcon(false,44));
-                ac.addView(ar);
-                if(has){ final Album fa2=a;
-                    LinearLayout share=shareButton();
-                    share.setOnClickListener(v->shareAchievement(fb,fa2));
-                    ac.addView(share); }
-                ac.addView(bar(pp,has?ACCENT:BLUE));
-                if(has) ac.setOnClickListener(v->showCelebration(fb,a,"Disco de Ouro conquistado!",
-                    a.title+" — "+fb.name,a.trophyAt));
-                root.addView(ac);
-            }
-            if(!bandEarned(b)){
-                int rem=totalTracks(b)-heardTracks(b);
-                TextView t=text("Platina de "+b.name+": "+bp+"% • faltam "+rem
-                    +(rem==1?" faixa":" faixas"),13,MUTED,false);
-                t.setPadding(0,0,0,dp(10)); root.addView(t);
-            }
         }
         TextView hint=text("Toque num troféu conquistado para rever a celebração.",12,MUTED,false);
         hint.setPadding(0,dp(8),0,0); root.addView(hint);
