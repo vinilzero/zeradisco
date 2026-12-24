@@ -43,7 +43,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * ZeraDisco 2.1.2 — reescrito do zero em Kotlin.
+ * ZeraDisco 2.1.3 — reescrito do zero em Kotlin.
  * Registro nasce vazio: o usuário adiciona/seleciona os artistas manualmente.
  * Menu inferior fixo: Início | Bandas | Conquistas | Perfil.
  * Topo: só logo/nome + engrenagem. Descobertas é seção do Início.
@@ -93,7 +93,7 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        const val VERSION = "2.1.2"
+        const val VERSION = "2.1.3"
         const val REQ_EXPORT = 41
         const val REQ_IMPORT = 42
     }

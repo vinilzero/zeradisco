@@ -155,6 +155,42 @@ fun pagerPosition(scrollX: Int, pageWidth: Int): Float =
     if (pageWidth <= 0) 0f else scrollX.toFloat() / pageWidth
 
 /**
+ * Geometria EXATA do pager (regressão v2.1.2: páginas mais largas que a
+ * tela, conteúdo cortado à direita e deslize parado entre duas abas).
+ * Cada página tem exatamente a largura do viewport; a faixa tem
+ * pageCount × viewport; o deslocamento máximo é (pageCount-1) × viewport
+ * e todo encaixe cai num múltiplo exato da largura da página.
+ */
+object PagerLayout {
+    /** Largura de cada página = largura do viewport menos o padding. */
+    fun pageWidthPx(viewportWidthPx: Int, horizontalPaddingPx: Int = 0): Int =
+        maxOf(0, viewportWidthPx - horizontalPaddingPx)
+
+    /** Largura total da faixa horizontal com todas as páginas. */
+    fun stripWidthPx(pageWidthPx: Int, pageCount: Int): Int =
+        maxOf(0, pageWidthPx) * maxOf(0, pageCount)
+
+    /** Deslocamento máximo: última aba encaixada, sem passar dela. */
+    fun maxScrollPx(pageWidthPx: Int, pageCount: Int): Int =
+        maxOf(0, pageWidthPx) * maxOf(0, pageCount - 1)
+
+    /** Deslocamento de encaixe de uma aba: múltiplo exato da página. */
+    fun snapOffsetPx(page: Int, pageWidthPx: Int, pageCount: Int): Int =
+        page.coerceIn(0, maxOf(0, pageCount - 1)) * maxOf(0, pageWidthPx)
+
+    /** Aba do indicador do menu para um deslocamento qualquer. */
+    fun indicatorPage(scrollX: Int, pageWidthPx: Int, pageCount: Int): Int {
+        if (pageCount <= 0 || pageWidthPx <= 0) return 0
+        return kotlin.math.round(pagerPosition(scrollX, pageWidthPx)).toInt()
+            .coerceIn(0, pageCount - 1)
+    }
+
+    /** O deslocamento está encaixado numa aba inteira? */
+    fun isSnapped(scrollX: Int, pageWidthPx: Int): Boolean =
+        pageWidthPx > 0 && scrollX >= 0 && scrollX % pageWidthPx == 0
+}
+
+/**
  * O gesto é um deslize horizontal (troca de aba) e não rolagem vertical?
  * Exige passar do limiar de toque e dominar o eixo vertical — assim rolar
  * a página para cima/baixo (e tocar na prateleira) nunca troca de aba.

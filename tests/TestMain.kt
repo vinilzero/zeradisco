@@ -468,6 +468,121 @@ fun main(args: Array<String>) {
     check("não-estúdio single", isNonStudio("Song - Single"))
     check("estúdio nome comum", !isNonStudio("Cycles of Pain"))
 
+    // ===== v2.1.3: pager exato + instalação limpa completa =====
+
+    // ---- geometria do pager: página = viewport, encaixe exato ----
+    // tela típica 1080px, 4 abas
+    check("pager página = viewport", PagerLayout.pageWidthPx(1080) == 1080)
+    check("pager página desconta padding", PagerLayout.pageWidthPx(1080, 32) == 1048)
+    check("pager faixa = 4×viewport", PagerLayout.stripWidthPx(1080, 4) == 4320)
+    check("pager deslocamento máximo = 3×viewport", PagerLayout.maxScrollPx(1080, 4) == 3240)
+    check("pager encaixes múltiplos exatos",
+        (0..3).map { PagerLayout.snapOffsetPx(it, 1080, 4) } == listOf(0, 1080, 2160, 3240))
+    check("pager encaixe fora do limite trava na ponta",
+        PagerLayout.snapOffsetPx(9, 1080, 4) == 3240 && PagerLayout.snapOffsetPx(-2, 1080, 4) == 0)
+    check("pager indicador = aba encaixada",
+        (0..3).all { PagerLayout.indicatorPage(it * 1080, 1080, 4) == it })
+    check("pager indicador no meio aponta a mais próxima",
+        PagerLayout.indicatorPage(1500, 1080, 4) == 1 &&
+        PagerLayout.indicatorPage(1700, 1080, 4) == 2)
+    check("pager indicador nunca sai das abas",
+        PagerLayout.indicatorPage(99999, 1080, 4) == 3 &&
+        PagerLayout.indicatorPage(-500, 1080, 4) == 0)
+    check("pager encaixado só em múltiplo exato",
+        PagerLayout.isSnapped(2160, 1080) && !PagerLayout.isSnapped(1500, 1080) &&
+        PagerLayout.isSnapped(0, 1080) && !PagerLayout.isSnapped(10, 0))
+    check("pager destino sempre encaixa exato",
+        listOf(0, 300, 700, 1080, 1500, 2600, 3240).all { sx ->
+            val dest = pagerTargetPage(1, sx, 1080, 0f, 400f, 4)
+            PagerLayout.isSnapped(PagerLayout.snapOffsetPx(dest, 1080, 4), 1080)
+        })
+    // estrutura no código-fonte: medição exata, sem fillViewport
+    check("fonte: pager sem fillViewport", viewsSrc.contains("isFillViewport = false"))
+    check("fonte: pager mede página exata no onMeasure",
+        viewsSrc.contains("override fun onMeasure") &&
+        viewsSrc.contains("PagerLayout.pageWidthPx") &&
+        viewsSrc.contains("lp.width = pageWidth"))
+    check("fonte: faixa medida com largura livre",
+        viewsSrc.contains("MeasureSpec.UNSPECIFIED"))
+    check("fonte: página nunca MATCH_PARENT na faixa",
+        !viewsSrc.contains("if (pageWidth > 0) pageWidth else ViewGroup.LayoutParams.MATCH_PARENT"))
+    check("fonte: encaixe garantido após animação", viewsSrc.contains("snapCheck"))
+    check("fonte: toque interrompendo encaixa na aba",
+        viewsSrc.contains("PagerLayout.indicatorPage(scrollX, pageWidth, pageCount)"))
+    check("fonte: indicador sincronizado com aba encaixada",
+        mainSrc.contains("mainTab = page") && mainSrc.contains("updateMenuIndicator(page.toFloat())"))
+
+    // ---- instalação limpa: boas-vindas, registro vazio, importar backup ----
+    // primeira abertura sem nenhum dado anterior
+    val fresh = Store(Context())
+    check("limpa: nasce sem registro e sem usuário",
+        !fresh.started && fresh.bands.isEmpty() && fresh.lbUser.isEmpty() &&
+        fresh.libreUser.isEmpty() && fresh.detected.isEmpty())
+    check("fonte: boas-vindas na primeira abertura",
+        mainSrc.contains("if (!store.started) { showWelcome(); return }") &&
+        mainSrc.contains("Começar do zero") && mainSrc.contains("Importar backup"))
+    // backup no formato do Muse, mesmo tamanho do registro do Bruno:
+    // 3 bandas, 25 álbuns, 278 faixas, 126 ouvidas, capas só como blobKey
+    val museFull = JSONObject()
+    museFull.put("app", "ZeraDisco"); museFull.put("backupVersion", 1)
+    val museSettings = JSONObject()
+    museSettings.put("sync_source", "librefm")
+    museSettings.put("listenbrainz_username", "alguem")
+    museSettings.put("manual_unmarked_tracks",
+        org.json.JSONArray(listOf("banda tres|album 25|faixa 11")).toString())
+    museFull.put("settings", museSettings)
+    val museBands = org.json.JSONArray()
+    var museHeardLeft = 126; var museAlb = 0
+    for ((bi, bn) in bandNames.withIndex()) {
+        val bo = JSONObject(); bo.put("name", bn); bo.put("deezerId", bi + 1)
+        bo.put("imageBlobKey", "bands/${slug(bn)}.jpg")
+        if (bi == 1) bo.put("achievementAt", "2026-12-23T18:00:00.000Z")
+        val albums = org.json.JSONArray()
+        for (j in 0 until listOf(10, 8, 7)[bi]) {
+            val ao = JSONObject()
+            ao.put("title", "Album ${museAlb + 1}"); ao.put("year", 1990 + museAlb)
+            ao.put("coverBlobKey", "covers/album-${museAlb + 1}.jpg")
+            val tracks = org.json.JSONArray()
+            repeat(albumCounts[museAlb]) { t ->
+                val to = JSONObject(); to.put("title", "Faixa ${t + 1}")
+                val h = museHeardLeft > 0; if (h) museHeardLeft--
+                to.put("heard", h); tracks.put(to)
+            }
+            ao.put("tracks", tracks); albums.put(ao); museAlb++
+        }
+        bo.put("albums", albums); museBands.put(bo)
+    }
+    museFull.put("bands", museBands)
+    Store.validate(museFull)
+    val restored = Store(Context()) // instalação limpa, sem dados anteriores
+    restored.apply(museFull)
+    restored.started = true // fluxo de importação marca iniciado
+    check("limpa: backup Muse restaura 3/25/278/126",
+        restored.bands.size == 3 &&
+        restored.bands.sumOf { it.albums.size } == 25 &&
+        restored.bands.sumOf { it.totalTracks } == 278 &&
+        restored.bands.sumOf { it.heardTracks } == 126)
+    check("limpa: configurações restauradas do backup",
+        restored.syncSource == "librefm" && restored.lbUser == "alguem")
+    check("limpa: data da Platina restaurada",
+        restored.bands[1].trophyAt == "2026-12-23")
+    check("limpa: desmarcada na mão preservada",
+        restored.bands[2].albums[6].tracks[10].manualOff &&
+        !restored.bands[2].albums[6].tracks[10].heard)
+    check("limpa: 28 capas/fotos p/ buscar automaticamente",
+        restored.bands.sumOf { it.missingCoverCount { false } } == 28)
+    check("fonte: importar busca capas automaticamente",
+        mainSrc.contains("autoCompleteAsync(force = true, afterImport = true)") &&
+        mainSrc.contains("Buscando capas e fotos"))
+    check("fonte: importar das boas-vindas vai ao Início",
+        mainSrc.contains("if (screen < 0)") && mainSrc.contains("showMain(0)"))
+    // salvar e reler (segunda abertura) mantém tudo
+    val restoredCopy = Store(Context())
+    restoredCopy.apply(JSONObject(restored.toJson().toString()))
+    check("limpa: segunda abertura mantém 126/278",
+        restoredCopy.started && restoredCopy.bands.sumOf { it.heardTracks } == 126 &&
+        restoredCopy.bands.sumOf { it.totalTracks } == 278)
+
     println("== $passed passaram, $failed falharam ==")
     if (failed > 0) kotlin.system.exitProcess(1)
 }

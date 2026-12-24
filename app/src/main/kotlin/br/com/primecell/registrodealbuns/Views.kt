@@ -456,7 +456,12 @@ class TabPagerView(ctx: Context) : HorizontalScrollView(ctx) {
 
     init {
         isHorizontalScrollBarEnabled = false
-        isFillViewport = true
+        // NUNCA fillViewport num pager: com ele o HorizontalScrollView mede
+        // a faixa com AT_MOST = largura da tela, as páginas (MATCH_PARENT
+        // dentro da faixa horizontal) nascem com a largura do CONTEÚDO
+        // (texto sem quebra) e ficam mais largas que a tela — conteúdo
+        // cortado à direita e encaixe no meio entre abas (v2.1.2).
+        isFillViewport = false
         overScrollMode = OVER_SCROLL_NEVER
         setBackgroundColor(Palette.BG)
         addView(strip, LayoutParams(
@@ -469,36 +474,80 @@ class TabPagerView(ctx: Context) : HorizontalScrollView(ctx) {
         pageCount = pages.size
         currentPage = initial.coerceIn(0, maxOf(0, pageCount - 1))
         for (page in pages) {
+            // largura EXATA da página (onMeasure corrige antes de medir
+            // quando o viewport ainda não é conhecido); nunca MATCH_PARENT
+            // nem WRAP_CONTENT dentro da faixa horizontal
             strip.addView(page, LinearLayout.LayoutParams(
-                if (pageWidth > 0) pageWidth else ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
+                pageWidth, ViewGroup.LayoutParams.MATCH_PARENT
             ))
         }
-        if (pageWidth > 0) scrollTo(currentPage * pageWidth, 0)
+        if (pageWidth > 0) scrollTo(PagerLayout.snapOffsetPx(currentPage, pageWidth, pageCount), 0)
+    }
+
+    /**
+     * Medição determinística do pager: cada página é medida com largura
+     * EXATAMENTE igual à do viewport e a faixa com largura livre
+     * (UNSPECIFIED = soma das páginas). Sem depender da medição padrão
+     * do HorizontalScrollView, que capava/esticava as páginas.
+     */
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val viewportWidth = MeasureSpec.getSize(widthMeasureSpec)
+        if (viewportWidth > 0) {
+            pageWidth = PagerLayout.pageWidthPx(viewportWidth, paddingLeft + paddingRight)
+        }
+        for (i in 0 until strip.childCount) {
+            val lp = strip.getChildAt(i).layoutParams
+            lp.width = pageWidth
+            lp.height = ViewGroup.LayoutParams.MATCH_PARENT
+        }
+        val stripWidthSpec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        val stripHeightSpec = getChildMeasureSpec(
+            heightMeasureSpec, paddingTop + paddingBottom,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        strip.measure(stripWidthSpec, stripHeightSpec)
+        setMeasuredDimension(
+            resolveSize(viewportWidth, widthMeasureSpec),
+            resolveSize(strip.measuredHeight + paddingTop + paddingBottom, heightMeasureSpec)
+        )
+    }
+
+    // garante o encaixe exato mesmo se a animação for interrompida
+    private val snapCheck = Runnable {
+        if (!dragging && pageWidth > 0) {
+            val target = PagerLayout.snapOffsetPx(currentPage, pageWidth, pageCount)
+            if (scrollX != target) scrollTo(target, 0)
+            onPageScrolled?.invoke(currentPage.toFloat())
+        }
     }
 
     /** Vai para a aba (menu inferior): desliza animando quando já tem largura. */
     fun goToPage(page: Int, animate: Boolean) {
         val target = page.coerceIn(0, maxOf(0, pageCount - 1))
         currentPage = target
+        removeCallbacks(snapCheck)
         if (pageWidth > 0) {
-            if (animate) smoothScrollTo(target * pageWidth, 0)
-            else scrollTo(target * pageWidth, 0)
+            val offset = PagerLayout.snapOffsetPx(target, pageWidth, pageCount)
+            if (animate) {
+                smoothScrollTo(offset, 0)
+                postDelayed(snapCheck, 450)
+            } else scrollTo(offset, 0)
         }
         onPageSelected?.invoke(target)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (w > 0 && w != pageWidth) {
-            pageWidth = w
+        val newWidth = PagerLayout.pageWidthPx(w, paddingLeft + paddingRight)
+        if (newWidth > 0 && newWidth != pageWidth) {
+            pageWidth = newWidth
             for (i in 0 until strip.childCount) {
                 val lp = strip.getChildAt(i).layoutParams
-                lp.width = w; lp.height = ViewGroup.LayoutParams.MATCH_PARENT
+                lp.width = newWidth; lp.height = ViewGroup.LayoutParams.MATCH_PARENT
                 strip.getChildAt(i).layoutParams = lp
             }
             // rotação/redimensionamento: reencaixa na aba atual, sem animar
-            post { scrollTo(currentPage * pageWidth, 0) }
+            post { scrollTo(PagerLayout.snapOffsetPx(currentPage, pageWidth, pageCount), 0) }
         }
     }
 
@@ -534,6 +583,7 @@ class TabPagerView(ctx: Context) : HorizontalScrollView(ctx) {
                 downX = ev.x; downY = ev.y
                 startPage = currentPage
                 dragging = false
+                removeCallbacks(snapCheck)
                 tracker?.recycle(); tracker = VelocityTracker.obtain()
                 tracker?.addMovement(ev)
                 // não intercepta o toque inicial: clique/rolagem vertical
@@ -560,7 +610,17 @@ class TabPagerView(ctx: Context) : HorizontalScrollView(ctx) {
                 return dragging
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (!dragging) { tracker?.recycle(); tracker = null }
+                if (!dragging) {
+                    tracker?.recycle(); tracker = null
+                    // toque que interrompeu um encaixe animado não pode
+                    // deixar o pager parado no meio entre duas abas
+                    if (pageWidth > 0 && !PagerLayout.isSnapped(scrollX, pageWidth)) {
+                        goToPage(
+                            PagerLayout.indicatorPage(scrollX, pageWidth, pageCount),
+                            animate = true
+                        )
+                    }
+                }
                 return dragging
             }
         }
@@ -585,7 +645,7 @@ class TabPagerView(ctx: Context) : HorizontalScrollView(ctx) {
                 // pager, no meio do gesto)
                 val dx = (lastTouchX - ev.x).toInt()
                 lastTouchX = ev.x
-                val maxScroll = maxOf(0, (pageCount - 1) * pageWidth)
+                val maxScroll = PagerLayout.maxScrollPx(pageWidth, pageCount)
                 scrollTo((scrollX + dx).coerceIn(0, maxScroll), 0)
                 return true
             }

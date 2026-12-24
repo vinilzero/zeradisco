@@ -96,12 +96,21 @@ class Store(private val ctx: Context) {
         validate(root)
         val newBands = parseBands(root.getJSONArray("bands"))
         val newDetected = parseDetected(root.optJSONArray("detected"))
+        // backup do Muse guarda as configurações num objeto "settings"
+        // (sync_source, listenbrainz_username, manual_unmarked_tracks):
+        // instalação limpa + importar esse backup restaura tudo, sem
+        // depender de dados da instalação anterior
+        val settings = root.optJSONObject("settings")
         synchronized(lock) {
             started = root.optBoolean("started", false)
-            syncSource = root.optString("syncSource", "listenbrainz")
+            syncSource = root.optString("syncSource",
+                settings?.optString("sync_source", "listenbrainz") ?: "listenbrainz")
                 .takeIf { it == "librefm" } ?: "listenbrainz"
-            lbUser = root.optString("lbUser", "")
-            libreUser = root.optString("libreUser", "")
+            lbUser = root.optString("lbUser",
+                settings?.optString("listenbrainz_username", "") ?: "")
+            libreUser = root.optString("libreUser",
+                settings?.optString("librefm_username",
+                    settings?.optString("libre_username", "") ?: "") ?: "")
             streamingService = root.optString("streamingService", "archivetune")
                 .takeIf { it in setOf("archivetune", "ytmusic", "spotify") } ?: "archivetune"
             autoSync = root.optBoolean("autoSync", true)
@@ -115,6 +124,21 @@ class Store(private val ctx: Context) {
             ignoredArtists.clear(); ignoredArtists.addAll(parseStringSet(root.optJSONArray("ignoredArtists")))
             bands.clear(); bands.addAll(newBands)
             detected.clear(); detected.addAll(newDetected)
+            // faixas desmarcadas na mão no Muse ("banda|álbum|faixa"
+            // normalizados, como JSON em texto): a sincronização não
+            // pode remarcá-las depois da importação
+            val manualRaw = settings?.optString("manual_unmarked_tracks", "") ?: ""
+            if (manualRaw.isNotBlank()) {
+                val manual = try {
+                    parseStringSet(JSONArray(manualRaw))
+                } catch (e: Exception) { emptySet() }
+                for (b in bands) for (a in b.albums) for (t in a.tracks) {
+                    if ("${normKey(b.name)}|${normKey(a.title)}|${normKey(t.title)}" in manual) {
+                        t.manualOff = true
+                        t.heard = false
+                    }
+                }
+            }
         }
         migrateTrophies()
     }
@@ -346,9 +370,15 @@ class Store(private val ctx: Context) {
         }
 
         private fun trophyValue(o: JSONObject): String? {
-            if (o.isNull("trophyAt")) return null
-            val v = o.optString("trophyAt", "")
-            require(v.isEmpty() || Regex("""\d{4}-\d{2}-\d{2}""").matches(v)) {
+            // formato Android: trophyAt "2026-12-23"; formato Muse:
+            // achievementAt/completedAt em ISO completo — a data da
+            // conquista (Platina/Disco de Ouro) sobrevive à importação
+            val raw = listOf("trophyAt", "achievementAt", "completedAt")
+                .firstOrNull { !o.isNull(it) && o.optString(it, "").isNotEmpty() }
+                ?.let { o.optString(it, "") }
+                ?: return if (o.isNull("trophyAt")) null else ""
+            val v = raw.take(10)
+            require(Regex("""\d{4}-\d{2}-\d{2}""").matches(v)) {
                 "data de troféu inválida no arquivo"
             }
             return v

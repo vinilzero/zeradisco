@@ -17,7 +17,7 @@ class HttpException(val code: Int, url: String) : Exception("HTTP $code em $url"
 
 /** Rede simples (sem bibliotecas): GET JSON/texto e download de imagens. */
 object Net {
-    const val UA = "ZeraDisco/2.1.2 (Android; https://github.com/vinilzero/zeradisco)"
+    const val UA = "ZeraDisco/2.1.3 (Android; https://github.com/vinilzero/zeradisco)"
     private const val MAX_TEXT_BYTES = 16L * 1024 * 1024
     private const val MAX_IMAGE_BYTES = 6L * 1024 * 1024
     @Volatile private var lastMbCall = 0L
