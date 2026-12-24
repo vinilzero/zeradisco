@@ -20,11 +20,15 @@ sem repetir álbum e sem perder o fio de onde parou.
   Deezer (sem chave). Cadastro manual continua disponível.
 - **Sincronização com o ListenBrainz** — informe só o seu nome de usuário; o
   app lê o histórico público de escutas e marca as faixas ouvidas
-  automaticamente (nunca desmarca). Roda ao abrir, quando a última
-  sincronização tem mais de 6 horas, e manualmente nas configurações.
-- **Bandas detectadas** — artista fora do registro com **5 ou mais músicas
-  distintas** ouvidas aparece na aba Detectadas para você decidir se adiciona
+  automaticamente (nunca desmarca). Roda ao abrir e a cada 5 minutos com o
+  app aberto (desligável nas configurações, onde também fica o botão manual).
+- **Descobertas** — artista fora do registro com **5 ou mais músicas
+  distintas** ouvidas aparece na aba **Descobertas** para você decidir se adiciona
   (música avulsa não vira sugestão; ignorar é lembrado).
+- **Três abas com deslize** — **Bandas** (continue de onde parou: próxima
+  faixa de cada banda), **Troféus** (Sala de Troféus: Platinas em destaque,
+  próximo troféu e prateleira por banda) e **Descobertas**; deslize o dedo
+  ou toque na aba para trocar.
 - **Backup** — exportar/importar o registro em JSON.
 - **Local e leve** — dados salvos só no aparelho, sem login e sem anúncios.
   Única permissão: `INTERNET` (sincronização e APIs de música).
