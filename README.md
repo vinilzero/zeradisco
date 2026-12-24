@@ -113,7 +113,7 @@ Requisitos: **JDK 17** e **Android SDK** com `build-tools 34` e
 
 ```bash
 export ANDROID_SDK_ROOT=/caminho/do/seu/android-sdk
-OUT_APK=build/ZeraDisco-v1.11.apk ./build.sh   # APK com a versão no nome
+OUT_APK=build/ZeraDisco-v1.12.apk ./build.sh   # APK com a versão no nome
 ```
 
 Assinatura: copie `keystore.properties.example` para `keystore.properties`
@@ -130,7 +130,7 @@ terceiros); o app as busca em uso e guarda em cache local.
 ## Instalar
 
 Envie o APK para o celular (o arquivo leva a versão no nome, por exemplo
-`ZeraDisco-v1.11.apk`; a compilação pública limpa usa o sufixo `-publico`),
+`ZeraDisco-v1.12.apk`; a compilação pública limpa usa o sufixo `-publico`),
 toque no arquivo e confirme (permita "instalar aplicativos desconhecidos"
 se o Android pedir). Na primeira abertura, escolha
 o registro de exemplo ou comece do zero. Atualizações instalam **por cima**,
