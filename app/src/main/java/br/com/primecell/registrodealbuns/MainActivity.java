@@ -73,14 +73,15 @@ import java.util.Set;
 public class MainActivity extends Activity {
 
     // Paleta (tema escuro)
-    static final int BG = Color.parseColor("#150826");
-    static final int CARD = Color.parseColor("#241243");
-    static final int CARD2 = Color.parseColor("#2E1A52");
-    static final int TEXT = Color.parseColor("#F5F0FF");
-    static final int MUTED = Color.parseColor("#B9A8D9");
-    static final int ACCENT = Color.parseColor("#F2C14E");   // dourado do troféu
-    static final int GREEN = Color.parseColor("#3ECF6E");
-    static final int BLUE = Color.parseColor("#9B6DFF");     // roxo vivo
+    static final int BG = Color.parseColor("#07030F");
+    static final int CARD = Color.parseColor("#140A2B");
+    static final int CARD2 = Color.parseColor("#211145");
+    static final int BORDER = Color.parseColor("#3A226E");
+    static final int TEXT = Color.parseColor("#FFFFFF");
+    static final int MUTED = Color.parseColor("#C4B6E4");
+    static final int ACCENT = Color.parseColor("#FFC21C");   // dourado vivo
+    static final int GREEN = Color.parseColor("#FFC21C");
+    static final int BLUE = Color.parseColor("#4D8DFF");     // azul das porcentagens
 
     static class Track { String title; boolean heard; boolean manualOff; } // manualOff: desmarcada à mão, o sync não remarca
     static class Album {
@@ -394,7 +395,7 @@ public class MainActivity extends Activity {
         for (Win w : masterWins) {
             final Win fw = w;
             queue.add(() -> showCelebration(fw.band, null,
-                    "🏆 PLATINA!",
+                    "PLATINA!",
                     "Discografia completa: " + fw.band.name, fw.band.trophyAt));
         }
         runCelebrationQueue(queue, 0);
@@ -435,13 +436,196 @@ public class MainActivity extends Activity {
     GradientDrawable rounded(int color, int radiusDp) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(color); g.setCornerRadius(dp(radiusDp));
+        g.setStroke(Math.max(1, dp(1)), BORDER);
         return g;
     }
+    GradientDrawable roundedStroke(int color, int radiusDp, int strokeColor, int strokeDp) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color); g.setCornerRadius(dp(radiusDp));
+        g.setStroke(dp(strokeDp), strokeColor);
+        return g;
+    }
+    GradientDrawable gradient(int c1, int c2, int radiusDp, int strokeColor) {
+        GradientDrawable g = new GradientDrawable(
+            GradientDrawable.Orientation.TL_BR, new int[]{c1, c2});
+        g.setCornerRadius(dp(radiusDp));
+        g.setStroke(Math.max(1, dp(1)), strokeColor);
+        return g;
+    }
+
+    /** Ícones desenhados por código, no estilo do Muse (sem emoji). */
+    class IconView extends View {
+        final String kind; int color; final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        IconView(String kind, int color) { super(MainActivity.this); this.kind = kind; this.color = color; }
+        void setColor(int c) { color = c; invalidate(); }
+        @Override protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight(), cx = w/2f, cy = h/2f, r = Math.min(w,h)/2f;
+            p.setColor(color); p.setStyle(Paint.Style.FILL); p.setStrokeCap(Paint.Cap.ROUND);
+            switch (kind) {
+                case "gear": {
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(r*0.20f);
+                    for (int i=0;i<8;i++){ double a=Math.PI*i/4;
+                        c.drawLine(cx+(float)Math.cos(a)*r*0.62f, cy+(float)Math.sin(a)*r*0.62f,
+                                   cx+(float)Math.cos(a)*r*0.92f, cy+(float)Math.sin(a)*r*0.92f, p); }
+                    p.setStyle(Paint.Style.FILL); c.drawCircle(cx,cy,r*0.62f,p);
+                    p.setColor(BG); c.drawCircle(cx,cy,r*0.28f,p); break; }
+                case "home": {
+                    Path roof=new Path(); roof.moveTo(cx,cy-r*0.85f); roof.lineTo(cx+r*0.85f,cy-r*0.05f);
+                    roof.lineTo(cx+r*0.58f,cy-r*0.05f); roof.lineTo(cx+r*0.58f,cy+r*0.78f);
+                    roof.lineTo(cx+r*0.20f,cy+r*0.78f); roof.lineTo(cx+r*0.20f,cy+r*0.25f);
+                    roof.lineTo(cx-r*0.20f,cy+r*0.25f); roof.lineTo(cx-r*0.20f,cy+r*0.78f);
+                    roof.lineTo(cx-r*0.58f,cy+r*0.78f); roof.lineTo(cx-r*0.58f,cy-r*0.05f);
+                    roof.lineTo(cx-r*0.85f,cy-r*0.05f); roof.close(); c.drawPath(roof,p); break; }
+                case "music": {
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(r*0.20f);
+                    c.drawLine(cx+r*0.42f,cy-r*0.78f,cx+r*0.42f,cy+r*0.48f,p);
+                    c.drawLine(cx-r*0.42f,cy-r*0.58f,cx-r*0.42f,cy+r*0.66f,p);
+                    p.setStyle(Paint.Style.FILL);
+                    Path beam=new Path(); beam.moveTo(cx-r*0.52f,cy-r*0.88f); beam.lineTo(cx+r*0.52f,cy-r*1.0f);
+                    beam.lineTo(cx+r*0.52f,cy-r*0.62f); beam.lineTo(cx-r*0.52f,cy-r*0.50f); beam.close();
+                    c.drawPath(beam,p);
+                    c.save(); c.rotate(-18,cx-r*0.55f,cy+r*0.66f);
+                    c.drawOval(cx-r*0.88f,cy+r*0.42f,cx-r*0.22f,cy+r*0.90f,p); c.restore();
+                    c.save(); c.rotate(-18,cx+r*0.30f,cy+r*0.48f);
+                    c.drawOval(cx-r*0.02f,cy+r*0.24f,cx+r*0.62f,cy+r*0.72f,p); c.restore(); break; }
+                case "trophy": drawCup(c,cx,cy,r*0.92f,color,p); break;
+                case "person": {
+                    c.drawCircle(cx,cy-r*0.38f,r*0.36f,p);
+                    Path body=new Path(); body.moveTo(cx-r*0.72f,cy+r*0.88f);
+                    body.cubicTo(cx-r*0.72f,cy+r*0.25f,cx-r*0.35f,cy+r*0.05f,cx,cy+r*0.05f);
+                    body.cubicTo(cx+r*0.35f,cy+r*0.05f,cx+r*0.72f,cy+r*0.25f,cx+r*0.72f,cy+r*0.88f);
+                    body.close(); c.drawPath(body,p); break; }
+                case "target": {
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(r*0.22f);
+                    p.setColor(Color.parseColor("#FF3B30")); c.drawCircle(cx,cy,r*0.80f,p);
+                    p.setColor(Color.WHITE); c.drawCircle(cx,cy,r*0.50f,p);
+                    p.setStyle(Paint.Style.FILL); p.setColor(Color.parseColor("#FF3B30"));
+                    c.drawCircle(cx,cy,r*0.24f,p); break; }
+                case "star": {
+                    Path st=new Path();
+                    for(int i=0;i<10;i++){ double a=-Math.PI/2+i*Math.PI/5; float rr=(i%2==0)?r*0.92f:r*0.42f;
+                        float x=cx+(float)Math.cos(a)*rr, y=cy+(float)Math.sin(a)*rr;
+                        if(i==0)st.moveTo(x,y); else st.lineTo(x,y); }
+                    st.close(); c.drawPath(st,p); break; }
+                case "chart": {
+                    c.drawRoundRect(new RectF(cx-r*0.85f,cy+r*0.05f,cx-r*0.38f,cy+r*0.85f),r*0.12f,r*0.12f,p);
+                    c.drawRoundRect(new RectF(cx-r*0.22f,cy-r*0.45f,cx+r*0.25f,cy+r*0.85f),r*0.12f,r*0.12f,p);
+                    c.drawRoundRect(new RectF(cx+r*0.42f,cy-r*0.85f,cx+r*0.88f,cy+r*0.85f),r*0.12f,r*0.12f,p); break; }
+                case "headphones": {
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(r*0.20f);
+                    c.drawArc(cx-r*0.78f,cy-r*0.85f,cx+r*0.78f,cy+r*0.65f,180,180,false,p);
+                    p.setStyle(Paint.Style.FILL);
+                    c.drawRoundRect(new RectF(cx-r*0.95f,cy-r*0.10f,cx-r*0.58f,cy+r*0.72f),r*0.18f,r*0.18f,p);
+                    c.drawRoundRect(new RectF(cx+r*0.58f,cy-r*0.10f,cx+r*0.95f,cy+r*0.72f),r*0.18f,r*0.18f,p); break; }
+                case "lock": {
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(r*0.20f);
+                    c.drawArc(cx-r*0.48f,cy-r*0.85f,cx+r*0.48f,cy+r*0.15f,180,180,false,p);
+                    p.setStyle(Paint.Style.FILL);
+                    c.drawRoundRect(new RectF(cx-r*0.68f,cy-r*0.12f,cx+r*0.68f,cy+r*0.85f),r*0.16f,r*0.16f,p);
+                    p.setColor(BG); c.drawCircle(cx,cy+r*0.32f,r*0.14f,p); break; }
+                case "check": {
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(r*0.26f); p.setStrokeJoin(Paint.Join.ROUND);
+                    Path ck=new Path(); ck.moveTo(cx-r*0.72f,cy+r*0.02f); ck.lineTo(cx-r*0.22f,cy+r*0.55f);
+                    ck.lineTo(cx+r*0.78f,cy-r*0.62f); c.drawPath(ck,p); break; }
+                case "share": {
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(r*0.18f);
+                    c.drawLine(cx-r*0.42f,cy,cx+r*0.45f,cy-r*0.52f,p);
+                    c.drawLine(cx-r*0.42f,cy,cx+r*0.45f,cy+r*0.52f,p);
+                    p.setStyle(Paint.Style.FILL);
+                    c.drawCircle(cx-r*0.55f,cy,r*0.26f,p);
+                    c.drawCircle(cx+r*0.58f,cy-r*0.62f,r*0.26f,p);
+                    c.drawCircle(cx+r*0.58f,cy+r*0.62f,r*0.26f,p); break; }
+                case "crown": {
+                    Path cr=new Path(); cr.moveTo(cx-r*0.85f,cy+r*0.62f); cr.lineTo(cx-r*0.85f,cy-r*0.45f);
+                    cr.lineTo(cx-r*0.35f,cy-r*0.05f); cr.lineTo(cx,cy-r*0.78f);
+                    cr.lineTo(cx+r*0.35f,cy-r*0.05f); cr.lineTo(cx+r*0.85f,cy-r*0.45f);
+                    cr.lineTo(cx+r*0.85f,cy+r*0.62f); cr.close(); c.drawPath(cr,p);
+                    c.drawRect(cx-r*0.85f,cy+r*0.72f,cx+r*0.85f,cy+r*0.88f,p); break; }
+                case "play": {
+                    Path pl=new Path(); pl.moveTo(cx-r*0.45f,cy-r*0.72f); pl.lineTo(cx+r*0.75f,cy);
+                    pl.lineTo(cx-r*0.45f,cy+r*0.72f); pl.close(); c.drawPath(pl,p); break; }
+                case "chevron": {
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(r*0.24f); p.setStrokeJoin(Paint.Join.ROUND);
+                    Path ch=new Path(); ch.moveTo(cx-r*0.35f,cy-r*0.72f); ch.lineTo(cx+r*0.42f,cy);
+                    ch.lineTo(cx-r*0.35f,cy+r*0.72f); c.drawPath(ch,p); break; }
+                case "link": {
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(r*0.20f);
+                    c.save(); c.rotate(-45,cx,cy);
+                    c.drawRoundRect(new RectF(cx-r*0.95f,cy-r*0.42f,cx+r*0.10f,cy+r*0.42f),r*0.42f,r*0.42f,p);
+                    c.drawRoundRect(new RectF(cx-r*0.10f,cy-r*0.42f,cx+r*0.95f,cy+r*0.42f),r*0.42f,r*0.42f,p);
+                    c.restore(); break; }
+                case "image": {
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(r*0.18f);
+                    c.drawRoundRect(new RectF(cx-r*0.88f,cy-r*0.72f,cx+r*0.88f,cy+r*0.72f),r*0.16f,r*0.16f,p);
+                    p.setStyle(Paint.Style.FILL); c.drawCircle(cx-r*0.42f,cy-r*0.28f,r*0.16f,p);
+                    Path mt=new Path(); mt.moveTo(cx-r*0.80f,cy+r*0.62f); mt.lineTo(cx-r*0.18f,cy-r*0.05f);
+                    mt.lineTo(cx+r*0.22f,cy+r*0.30f); mt.lineTo(cx+r*0.48f,cy+r*0.05f);
+                    mt.lineTo(cx+r*0.80f,cy+r*0.62f); mt.close(); c.drawPath(mt,p); break; }
+                case "save": {
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(r*0.18f);
+                    c.drawRoundRect(new RectF(cx-r*0.78f,cy-r*0.85f,cx+r*0.78f,cy+r*0.85f),r*0.14f,r*0.14f,p);
+                    p.setStyle(Paint.Style.FILL);
+                    c.drawRect(cx-r*0.42f,cy-r*0.85f,cx+r*0.42f,cy-r*0.22f,p);
+                    c.drawRect(cx-r*0.48f,cy+r*0.18f,cx+r*0.48f,cy+r*0.85f,p); break; }
+                case "info": {
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(r*0.18f); c.drawCircle(cx,cy,r*0.82f,p);
+                    p.setStyle(Paint.Style.FILL); c.drawCircle(cx,cy-r*0.38f,r*0.13f,p);
+                    c.drawRoundRect(new RectF(cx-r*0.11f,cy-r*0.08f,cx+r*0.11f,cy+r*0.55f),r*0.11f,r*0.11f,p); break; }
+                case "trash": {
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(r*0.18f);
+                    c.drawLine(cx-r*0.85f,cy-r*0.55f,cx+r*0.85f,cy-r*0.55f,p);
+                    c.drawLine(cx-r*0.30f,cy-r*0.85f,cx+r*0.30f,cy-r*0.85f,p);
+                    Path bin=new Path(); bin.moveTo(cx-r*0.62f,cy-r*0.38f); bin.lineTo(cx-r*0.48f,cy+r*0.85f);
+                    bin.lineTo(cx+r*0.48f,cy+r*0.85f); bin.lineTo(cx+r*0.62f,cy-r*0.38f); c.drawPath(bin,p);
+                    c.drawLine(cx-r*0.22f,cy-r*0.05f,cx-r*0.18f,cy+r*0.55f,p);
+                    c.drawLine(cx+r*0.22f,cy-r*0.05f,cx+r*0.18f,cy+r*0.55f,p); break; }
+                case "sync": {
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(r*0.20f);
+                    c.drawArc(cx-r*0.72f,cy-r*0.72f,cx+r*0.72f,cy+r*0.72f,-40,250,false,p);
+                    p.setStyle(Paint.Style.FILL);
+                    Path ah=new Path(); ah.moveTo(cx+r*0.95f,cy-r*0.15f); ah.lineTo(cx+r*0.38f,cy-r*0.28f);
+                    ah.lineTo(cx+r*0.72f,cy-r*0.85f); ah.close(); c.drawPath(ah,p); break; }
+                default: c.drawCircle(cx,cy,r*0.5f,p);
+            }
+        }
+    }
+    IconView icon(String kind, int color, int sizeDp) {
+        IconView v = new IconView(kind, color);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp));
+        lp.rightMargin = dp(8); v.setLayoutParams(lp); return v;
+    }
+    /** Linha de título de seção com ícone desenhado. */
+    LinearLayout sectionTitle(String iconKind, int iconColor, String title, int sp) {
+        LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(icon(iconKind, iconColor, sp + 5));
+        TextView t = text(title, sp, TEXT, true);
+        t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        row.addView(t);
+        row.setPadding(0, dp(8), 0, dp(10));
+        return row;
+    }
+    static void drawCup(Canvas c, float cx, float cy, float r, int color, Paint p) {
+        p.setStyle(Paint.Style.FILL); p.setColor(color);
+        float w = r*0.60f, top = cy - r*0.88f;
+        Path cup = new Path();
+        cup.moveTo(cx-w, top); cup.lineTo(cx+w, top);
+        cup.cubicTo(cx+w, cy+r*0.05f, cx+w*0.55f, cy+r*0.30f, cx+r*0.16f, cy+r*0.38f);
+        cup.lineTo(cx-r*0.16f, cy+r*0.38f);
+        cup.cubicTo(cx-w*0.55f, cy+r*0.30f, cx-w, cy+r*0.05f, cx-w, top);
+        cup.close(); c.drawPath(cup, p);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(Math.max(2f, r*0.11f));
+        c.drawArc(cx-w*1.62f, top+r*0.04f, cx-w*0.70f, cy+r*0.24f, 90, 180, false, p);
+        c.drawArc(cx+w*0.70f, top+r*0.04f, cx+w*1.62f, cy+r*0.24f, 270, 180, false, p);
+        p.setStyle(Paint.Style.FILL);
+        c.drawRect(cx-r*0.13f, cy+r*0.38f, cx+r*0.13f, cy+r*0.68f, p);
+        c.drawRoundRect(new RectF(cx-r*0.52f, cy+r*0.68f, cx+r*0.52f, cy+r*0.88f), r*0.06f, r*0.06f, p);
+    }
+
 
     LinearLayout card() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(rounded(CARD, 16));
+        c.setBackground(rounded(CARD, 18));
         c.setPadding(dp(16), dp(14), dp(16), dp(14));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -450,22 +634,31 @@ public class MainActivity extends Activity {
         return c;
     }
 
-    ProgressBar bar(int percent, int color) {
-        ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        pb.setMax(100); pb.setProgress(percent);
-        pb.getProgressDrawable().setColorFilter(color, android.graphics.PorterDuff.Mode.SRC_IN);
+    class BarView extends View {
+        final int percent, color; final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        BarView(int percent, int color) { super(MainActivity.this); this.percent = percent; this.color = color; }
+        @Override protected void onDraw(Canvas c) {
+            float h = getHeight(), w = getWidth();
+            p.setStyle(Paint.Style.FILL); p.setColor(Color.parseColor("#2A1B4D"));
+            c.drawRoundRect(new RectF(0, 0, w, h), h/2f, h/2f, p);
+            if (percent > 0) { p.setColor(color);
+                c.drawRoundRect(new RectF(0, 0, Math.max(h, w*percent/100f), h), h/2f, h/2f, p); }
+        }
+    }
+    View bar(int percent, int color) {
+        BarView bv = new BarView(percent, color);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(8));
-        lp.topMargin = dp(8);
-        pb.setLayoutParams(lp);
-        return pb;
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(6));
+        lp.topMargin = dp(9);
+        bv.setLayoutParams(lp);
+        return bv;
     }
 
     Button button(String label, int bg, int fg) {
         Button btn = new Button(this);
         btn.setText(label); btn.setTextColor(fg); btn.setTextSize(16);
         btn.setTypeface(Typeface.DEFAULT_BOLD);
-        btn.setBackground(rounded(bg, 14));
+        btn.setBackground(rounded(bg, 16));
         btn.setAllCaps(false);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(54));
@@ -560,26 +753,19 @@ public class MainActivity extends Activity {
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         LogoView() { super(MainActivity.this); }
         @Override protected void onDraw(Canvas c) {
-            float cx = getWidth()/2f, cy = getHeight()/2f, r = Math.min(cx, cy);
-            p.setStyle(Paint.Style.FILL); p.setColor(Color.parseColor("#111116"));
+            float cx = getWidth()/2f, cy = getHeight()/2f, r = Math.min(cx, cy)-1;
+            p.setStyle(Paint.Style.FILL); p.setColor(Color.parseColor("#0A0A12"));
             c.drawCircle(cx, cy, r, p);
             p.setStyle(Paint.Style.STROKE);
-            for (int i=1;i<=3;i++){ p.setColor(Color.parseColor("#2E2E3A")); p.setStrokeWidth(dp(1));
-                c.drawCircle(cx, cy, r*(0.55f+0.13f*i), p); }
+            p.setStrokeWidth(Math.max(1.5f, r*0.045f)); p.setColor(ACCENT);
+            c.drawCircle(cx, cy, r*0.97f, p);
+            for (int i=0;i<3;i++){ p.setColor(Color.parseColor("#2B2B38"));
+                p.setStrokeWidth(Math.max(1f, r*0.03f));
+                c.drawCircle(cx, cy, r*(0.62f+0.11f*i), p); }
             p.setStyle(Paint.Style.FILL); p.setColor(ACCENT);
-            c.drawCircle(cx, cy, r*0.42f, p);
-            // troféu simplificado no centro
-            p.setColor(Color.parseColor("#7A5510"));
-            float w=r*0.34f;
-            android.graphics.Path cup=new android.graphics.Path();
-            cup.moveTo(cx-w, cy-w*0.9f); cup.lineTo(cx+w, cy-w*0.9f);
-            cup.lineTo(cx+w*0.65f, cy+w*0.25f); cup.lineTo(cx-w*0.65f, cy+w*0.25f); cup.close();
-            c.drawPath(cup,p);
-            c.drawRect(cx-w*0.14f, cy+w*0.25f, cx+w*0.14f, cy+w*0.75f, p);
-            c.drawRect(cx-w*0.55f, cy+w*0.75f, cx+w*0.55f, cy+w*0.95f, p);
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2));
-            c.drawArc(cx-w*1.45f, cy-w*0.85f, cx-w*0.7f, cy+w*0.1f, 90, 180, false, p);
-            c.drawArc(cx+w*0.7f, cy-w*0.85f, cx+w*1.45f, cy+w*0.1f, 270, 180, false, p);
+            c.drawCircle(cx, cy, r*0.46f, p);
+            p.setColor(Color.parseColor("#FFD95E")); c.drawCircle(cx, cy, r*0.40f, p);
+            drawCup(c, cx, cy, r*0.30f, Color.parseColor("#6B4A08"), p);
         }
     }
     LogoView logo(int sizeDp){ LogoView v=new LogoView();
@@ -653,9 +839,9 @@ public class MainActivity extends Activity {
             page=Math.max(0,Math.min(strip.getChildCount()-1,target));
             mainTab=page;
             if(navCols!=null) for(int i=0;i<navCols.length;i++){
-                navCols[i].setBackground(i==page?rounded(CARD2,18):null);
-                navTexts[i][0].setTextColor(i==page?ACCENT:MUTED);
-                navTexts[i][1].setTextColor(i==page?ACCENT:MUTED);
+                navIcons[i].setColor(i==page?ACCENT:MUTED);
+                navTexts[i].setTextColor(i==page?ACCENT:MUTED);
+                navLines[i].setBackgroundColor(i==page?ACCENT:Color.TRANSPARENT);
             }
             screen = 0; curBand=-1; curAlbum=-1;
             updateTabs();
@@ -699,27 +885,37 @@ public class MainActivity extends Activity {
         }
     }
     PagerView pager;
-    LinearLayout[] navCols; TextView[][] navTexts;
+    LinearLayout[] navCols; TextView[] navTexts; IconView[] navIcons; View[] navLines;
 
     void showMain(int tab){
         mainTab=tab;
         screen = 0; curBand=-1; curAlbum=-1;
         LinearLayout root=new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(BG);
-        // cabeçalho: só logo/nome + engrenagem (sem abas em cima)
+        // cabeçalho: logo + nome em duas cores + engrenagem (sem abas em cima)
         LinearLayout head=new LinearLayout(this); head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(dp(16),dp(18),dp(16),dp(8));
-        head.addView(logo(44));
+        head.setPadding(dp(16),dp(16),dp(16),dp(10));
+        head.addView(logo(48));
         LinearLayout hc=new LinearLayout(this); hc.setOrientation(LinearLayout.VERTICAL);
         hc.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
-        hc.addView(text("ZeraDisco",25,TEXT,true));
+        LinearLayout nameRow=new LinearLayout(this);
+        nameRow.addView(text("Zera",26,TEXT,true));
+        nameRow.addView(text("Disco",26,ACCENT,true));
+        hc.addView(nameRow);
+        hc.addView(text("Sua jornada musical em conquistas",12,MUTED,false));
         head.addView(hc);
-        TextView gear=text("⚙",30,MUTED,false); gear.setPadding(dp(10),dp(2),dp(2),dp(2));
-        gear.setContentDescription("Configurações"); gear.setOnClickListener(v->showSettings());
-        head.addView(gear); root.addView(head);
+        LinearLayout gearBox=new LinearLayout(this); gearBox.setGravity(Gravity.CENTER);
+        gearBox.setBackground(roundedStroke(Color.parseColor("#12082A"),24,BORDER,1));
+        gearBox.setLayoutParams(new LinearLayout.LayoutParams(dp(46),dp(46)));
+        IconView gear=icon("gear",Color.parseColor("#E8E2F7"),26);
+        ((LinearLayout.LayoutParams)gear.getLayoutParams()).rightMargin=0;
+        gearBox.addView(gear);
+        gearBox.setContentDescription("Configurações");
+        gearBox.setOnClickListener(v->showSettings());
+        head.addView(gearBox); root.addView(head);
         // páginas do menu inferior
         String[] labels={"Início","Bandas","Conquistas","Perfil"};
-        String[] icons={"⌂","♫","🏆","◉"};
+        String[] icons={"home","music","trophy","person"};
         List<View> pages=new ArrayList<>();
         pages.add(scroll(buildHomePage()));
         pages.add(scroll(buildBandsPage()));
@@ -730,23 +926,28 @@ public class MainActivity extends Activity {
         pager=new PagerView(pages,tab,tabs,lines);
         root.addView(pager,new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,0,1));
-        // menu inferior único
+        // menu inferior único, como no Muse: fundo escuro, ativo dourado sem pílula
         LinearLayout nav=new LinearLayout(this);
-        navCols=new LinearLayout[4]; navTexts=new TextView[4][2];
-        nav.setBackgroundColor(Color.parseColor("#1D0D38"));
-        nav.setPadding(dp(8),dp(6),dp(8),dp(10));
+        navCols=new LinearLayout[4]; navTexts=new TextView[4];
+        navIcons=new IconView[4]; navLines=new View[4];
+        nav.setBackground(gradient(Color.parseColor("#12082A"),Color.parseColor("#07030F"),0,BORDER));
+        nav.setPadding(dp(6),dp(4),dp(6),dp(8));
         for(int i=0;i<4;i++){
             final int idx=i;
             LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL);
             col.setGravity(Gravity.CENTER_HORIZONTAL);
             col.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
-            if(i==tab) col.setBackground(rounded(CARD2,18));
-            col.setPadding(0,dp(6),0,dp(6));
-            TextView ic=text(icons[i],20,i==tab?ACCENT:MUTED,true);
-            ic.setGravity(Gravity.CENTER); col.addView(ic);
-            TextView t=text(labels[i],13,i==tab?ACCENT:MUTED,true);
-            t.setGravity(Gravity.CENTER); col.addView(t);
-            navCols[i]=col; navTexts[i][0]=ic; navTexts[i][1]=t;
+            View line=new View(this);
+            LinearLayout.LayoutParams llp=new LinearLayout.LayoutParams(dp(34),dp(3));
+            llp.bottomMargin=dp(5); line.setLayoutParams(llp);
+            line.setBackgroundColor(i==tab?ACCENT:Color.TRANSPARENT);
+            col.addView(line); navLines[i]=line;
+            IconView ic=icon(icons[i],i==tab?ACCENT:MUTED,25);
+            ((LinearLayout.LayoutParams)ic.getLayoutParams()).rightMargin=0;
+            col.addView(ic); navIcons[i]=ic;
+            TextView t=text(labels[i],12,i==tab?ACCENT:MUTED,true);
+            t.setGravity(Gravity.CENTER); t.setPadding(0,dp(3),0,0); col.addView(t);
+            navCols[i]=col; navTexts[i]=t;
             col.setContentDescription(labels[i]);
             col.setOnClickListener(v->{ if(pager!=null) pager.goTo(idx,true); });
             nav.addView(col);
@@ -777,52 +978,66 @@ public class MainActivity extends Activity {
         @Override protected void onDraw(Canvas c){
             float cx=getWidth()/2f, cy=getHeight()/2f, r=Math.min(cx,cy)-dp(10);
             p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND);
-            p.setStrokeWidth(dp(14)); p.setColor(CARD2);
+            p.setStrokeWidth(dp(11)); p.setColor(Color.parseColor("#33215E"));
             c.drawCircle(cx,cy,r,p);
             p.setColor(ACCENT);
             c.drawArc(cx-r,cy-r,cx+r,cy+r,-90,360f*percent/100f,false,p);
             p.setStyle(Paint.Style.FILL); p.setColor(TEXT);
             p.setTypeface(Typeface.DEFAULT_BOLD); p.setTextAlign(Paint.Align.CENTER);
-            p.setTextSize(dp(30)); c.drawText(percent+"%",cx,cy+dp(4),p);
-            p.setTypeface(Typeface.DEFAULT); p.setTextSize(dp(11)); p.setColor(MUTED);
-            c.drawText("da coleção",cx,cy+dp(22),p);
+            p.setTextSize(dp(27)); c.drawText(percent+"%",cx,cy+dp(9),p);
+
         }
     }
-    /** Medalha Platina com louros e coroa (estilo das referências). */
+    /** Medalha Platina: louros dourados, coroa, anel prateado, centro
+     *  dourado com troféu e faixa PLATINA inteira (estilo do Muse). */
     class MedalView extends View {
         final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
         MedalView(){ super(MainActivity.this); }
         @Override protected void onDraw(Canvas c){
-            float cx=getWidth()/2f, cy=getHeight()/2f+dp(6), r=Math.min(cx,cy)*0.62f;
-            // louros
-            p.setStyle(Paint.Style.FILL); p.setColor(Color.parseColor("#C9A227"));
-            for(int side=-1;side<=1;side+=2) for(int i=0;i<6;i++){
-                double ang=Math.toRadians(50+i*26);
-                float lx=cx+side*(float)Math.sin(ang)*r*1.18f;
-                float ly=cy+(float)Math.cos(ang)*r*1.05f;
-                c.save(); c.translate(lx,ly); c.rotate(side*(30+i*14));
-                c.drawOval(-r*0.10f,-r*0.30f,r*0.10f,r*0.30f,p); c.restore();
-            }
-            // coroa
-            p.setColor(ACCENT);
-            Path crown=new Path();
-            float cw=r*0.55f, cTop=cy-r*1.45f, cBot=cy-r*1.02f;
-            crown.moveTo(cx-cw,cBot); crown.lineTo(cx-cw,cTop+r*0.18f);
-            crown.lineTo(cx-cw*0.45f,cBot-r*0.18f); crown.lineTo(cx,cTop);
-            crown.lineTo(cx+cw*0.45f,cBot-r*0.18f); crown.lineTo(cx+cw,cTop+r*0.18f);
-            crown.lineTo(cx+cw,cBot); crown.close(); c.drawPath(crown,p);
-            // medalha prateada
-            p.setColor(Color.parseColor("#D9DEE8")); c.drawCircle(cx,cy,r,p);
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(3));
-            p.setColor(Color.parseColor("#8B93A5")); c.drawCircle(cx,cy,r*0.82f,p);
+            float w=getWidth(), h=getHeight(), cx=w/2f;
+            float r=Math.min(w,h)*0.34f, cy=h*0.47f;
+            // louros: folhas ao longo dos dois lados da medalha
             p.setStyle(Paint.Style.FILL);
-            drawSilverCup(c,cx,cy-r*0.12f,r*0.52f,p);
-            // faixa PLATINA
-            p.setColor(Color.parseColor("#241243"));
-            c.drawRoundRect(new RectF(cx-r*0.78f,cy+r*0.42f,cx+r*0.78f,cy+r*0.78f),dp(8),dp(8),p);
-            p.setColor(ACCENT); p.setTypeface(Typeface.DEFAULT_BOLD);
-            p.setTextAlign(Paint.Align.CENTER); p.setTextSize(dp(12));
-            c.drawText("PLATINA",cx,cy+r*0.42f+dp(16),p);
+            for(int side=-1;side<=1;side+=2) for(int i=0;i<7;i++){
+                double ang=Math.toRadians(128-i*19); // do topo-lateral à base
+                float lx=cx+side*(float)Math.cos(ang)*r*1.28f;
+                float ly=cy-(float)Math.sin(ang)*r*1.12f;
+                p.setColor(i%2==0?Color.parseColor("#E8B33C"):Color.parseColor("#C9931F"));
+                c.save(); c.translate(lx,ly); c.rotate(side*(52-i*17));
+                c.drawOval(-r*0.11f,-r*0.34f,r*0.11f,r*0.34f,p); c.restore();
+            }
+            // coroa prateada no topo
+            p.setColor(Color.parseColor("#D9DEE8"));
+            Path crown=new Path(); float cw=r*0.52f, cTop=cy-r*1.52f, cBot=cy-r*1.08f;
+            crown.moveTo(cx-cw,cBot); crown.lineTo(cx-cw*0.92f,cTop+r*0.22f);
+            crown.lineTo(cx-cw*0.42f,cBot-r*0.16f); crown.lineTo(cx,cTop);
+            crown.lineTo(cx+cw*0.42f,cBot-r*0.16f); crown.lineTo(cx+cw*0.92f,cTop+r*0.22f);
+            crown.lineTo(cx+cw,cBot); crown.close(); c.drawPath(crown,p);
+            for(int i=-1;i<=1;i++) c.drawCircle(cx+i*cw*0.92f,
+                i==0?cTop-r*0.05f:cTop+r*0.16f, r*0.09f, p);
+            c.drawRoundRect(new RectF(cx-cw, cBot-r*0.02f, cx+cw, cBot+r*0.14f), r*0.05f, r*0.05f, p);
+            // anel prateado com brilho
+            p.setColor(Color.parseColor("#AEB6C6")); c.drawCircle(cx,cy,r*1.06f,p);
+            p.setColor(Color.parseColor("#E9EDF5")); c.drawCircle(cx,cy,r*0.98f,p);
+            p.setColor(Color.parseColor("#8B93A5")); c.drawCircle(cx,cy,r*0.86f,p);
+            // centro dourado
+            p.setColor(Color.parseColor("#F5B81E")); c.drawCircle(cx,cy,r*0.80f,p);
+            p.setColor(Color.parseColor("#FFD95E")); c.drawCircle(cx-r*0.18f,cy-r*0.20f,r*0.58f,p);
+            drawCup(c,cx,cy+r*0.02f,r*0.52f,Color.parseColor("#6B4A08"),p);
+            // faixa PLATINA (prata, texto escuro, inteira dentro da vista)
+            float bw=r*1.18f, by=cy+r*0.78f, bh=r*0.42f;
+            p.setColor(Color.parseColor("#9AA3B5"));
+            Path tailL=new Path(); tailL.moveTo(cx-bw,by+bh*0.25f); tailL.lineTo(cx-bw-r*0.28f,by+bh*0.55f);
+            tailL.lineTo(cx-bw,by+bh*0.95f); tailL.close(); c.drawPath(tailL,p);
+            Path tailR=new Path(); tailR.moveTo(cx+bw,by+bh*0.25f); tailR.lineTo(cx+bw+r*0.28f,by+bh*0.55f);
+            tailR.lineTo(cx+bw,by+bh*0.95f); tailR.close(); c.drawPath(tailR,p);
+            p.setColor(Color.parseColor("#E9EDF5"));
+            c.drawRoundRect(new RectF(cx-bw,by,cx+bw,by+bh),r*0.08f,r*0.08f,p);
+            p.setColor(Color.parseColor("#23202E")); p.setTypeface(Typeface.DEFAULT_BOLD);
+            p.setTextAlign(Paint.Align.CENTER);
+            float ts=r*0.30f; p.setTextSize(ts);
+            while(p.measureText("PLATINA")>bw*1.7f && ts>6){ ts-=1; p.setTextSize(ts); }
+            c.drawText("PLATINA",cx,by+bh*0.72f,p);
         }
     }
     View medal(int sizeDp){
@@ -832,27 +1047,54 @@ public class MainActivity extends Activity {
         v.setContentDescription("Medalha Platina"); return v;
     }
 
+    /** Pílula "PLATINA" com coroa, como no Muse. */
+    LinearLayout platinaPill(){
+        LinearLayout pill=new LinearLayout(this); pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setBackground(roundedStroke(Color.parseColor("#1A1206"),20,ACCENT,1));
+        pill.setPadding(dp(10),dp(4),dp(12),dp(4));
+        pill.setLayoutParams(new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT));
+        IconView cr=icon("crown",ACCENT,15);
+        ((LinearLayout.LayoutParams)cr.getLayoutParams()).rightMargin=dp(5);
+        pill.addView(cr);
+        pill.addView(text("PLATINA",12,ACCENT,true));
+        return pill;
+    }
+
     LinearLayout buildHomePage(){
         LinearLayout root=rootLayout(); root.setPadding(dp(16),dp(10),dp(16),dp(24));
-        root.addView(text(greeting()+"! 🎧",21,TEXT,true));
+        root.addView(text(greeting()+"!",22,TEXT,true));
         TextView sub=text("Sua coleção em andamento",14,MUTED,false);
         sub.setPadding(0,dp(3),0,dp(14)); root.addView(sub);
         int tot=0,hea=0,masters=0,golds=0,albums=0;
         for(Band b:bands){ tot+=totalTracks(b); hea+=heardTracks(b); albums+=b.albums.size();
             if(b.trophyAt!=null)masters++;
             for(Album a:b.albums) if(a.trophyAt!=null)golds++; }
-        // anel da coleção
+        // coleção: texto à esquerda, anel à direita (como no Muse/referências)
         LinearLayout ringCard=card();
+        ringCard.setBackground(gradient(Color.parseColor("#2A0E5E"),Color.parseColor("#12082A"),18,BORDER));
+        ringCard.setPadding(dp(18),dp(18),dp(18),dp(18));
         LinearLayout rr=new LinearLayout(this); rr.setGravity(Gravity.CENTER_VERTICAL);
-        RingView ring=new RingView(pct(hea,tot));
-        LinearLayout.LayoutParams rlp=new LinearLayout.LayoutParams(dp(132),dp(132));
-        rlp.rightMargin=dp(14); ring.setLayoutParams(rlp); rr.addView(ring);
         LinearLayout rcol=new LinearLayout(this); rcol.setOrientation(LinearLayout.VERTICAL);
         rcol.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
-        rcol.addView(text(hea+" de "+tot+" faixas ouvidas",17,TEXT,true));
-        rcol.addView(text(bands.size()+" bandas • "+albums+" álbuns",14,MUTED,false));
-        rcol.addView(text("🏆 "+masters+" Platina"+(masters==1?"":"s")+" • 🥇 "+golds+" Discos de Ouro",14,ACCENT,false));
-        rr.addView(rcol); ringCard.addView(rr); root.addView(ringCard);
+        rcol.addView(text("Sua coleção musical",14,MUTED,false));
+        LinearLayout bigRow=new LinearLayout(this); bigRow.setGravity(Gravity.CENTER_VERTICAL);
+        bigRow.setPadding(0,dp(4),0,dp(2));
+        bigRow.addView(text(hea+" de "+tot,24,ACCENT,true));
+        TextView bigRest=text(" faixas ouvidas",17,TEXT,true);
+        bigRest.setMaxLines(2); bigRow.addView(bigRest);
+        rcol.addView(bigRow);
+        rcol.addView(text("Continue explorando!",14,MUTED,false));
+        LinearLayout trophRow=new LinearLayout(this); trophRow.setGravity(Gravity.CENTER_VERTICAL);
+        trophRow.setPadding(0,dp(8),0,0);
+        trophRow.addView(icon("trophy",ACCENT,17));
+        trophRow.addView(text(masters+" Platina"+(masters==1?"":"s")+"  •  "+golds+" Discos de Ouro",13,ACCENT,true));
+        rcol.addView(trophRow);
+        rr.addView(rcol);
+        RingView ring=new RingView(pct(hea,tot));
+        LinearLayout.LayoutParams rlp=new LinearLayout.LayoutParams(dp(104),dp(104));
+        rlp.leftMargin=dp(10); ring.setLayoutParams(rlp); rr.addView(ring);
+        ringCard.addView(rr); root.addView(ringCard);
         // Continue de onde parou
         int contBand=-1, contAlbum=-1, contTrack=-1, contHeard=-1;
         for(int i=0;i<bands.size();i++){
@@ -873,7 +1115,10 @@ public class MainActivity extends Activity {
             r.addView(coverView(a.cover,slug(b.name)+"__"+slug(a.title)+".jpg",a.title,88));
             LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL);
             col.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
-            col.addView(text("▶ CONTINUE DE ONDE PAROU",12,ACCENT,true));
+            LinearLayout contLabel=new LinearLayout(this); contLabel.setGravity(Gravity.CENTER_VERTICAL);
+            contLabel.addView(icon("play",ACCENT,13));
+            contLabel.addView(text("CONTINUE DE ONDE PAROU",12,ACCENT,true));
+            col.addView(contLabel);
             TextView track=text((contTrack+1)+". "+a.tracks.get(contTrack).title,20,TEXT,true);
             track.setMaxLines(2); track.setEllipsize(android.text.TextUtils.TruncateAt.END);
             track.setPadding(0,dp(4),0,dp(2)); col.addView(track);
@@ -887,33 +1132,37 @@ public class MainActivity extends Activity {
             root.addView(c);
         }
         // Sala de Troféus resumida (medalha Platina) + próximo troféu
-        TextView sec=text("Sala de Troféus",17,TEXT,true);
-        sec.setPadding(0,dp(6),0,dp(10)); root.addView(sec);
+        LinearLayout secRow=sectionTitle("trophy",ACCENT,"Sala de Troféus",18);
+        TextView verTodos=text("Ver todos ›",13,ACCENT,true);
+        secRow.addView(verTodos);
+        secRow.setOnClickListener(v->showMain(2));
+        root.addView(secRow);
         boolean anyPlat=false;
         for(Band b:bands) if(b.trophyAt!=null){
             anyPlat=true;
             LinearLayout c=card();
+            c.setBackground(gradient(Color.parseColor("#2E2008"),Color.parseColor("#171106"),18,Color.parseColor("#8A6414")));
             LinearLayout r=new LinearLayout(this); r.setGravity(Gravity.CENTER_VERTICAL);
-            r.addView(medal(84));
+            r.addView(medal(96));
             LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL);
             col.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
-            col.addView(text("🏆 PLATINA",13,ACCENT,true));
-            TextView nm=text(b.name,19,TEXT,true); nm.setMaxLines(2); col.addView(nm);
-            col.addView(text(b.trophyAt.isEmpty()?"Discografia completa 🎉"
-                :"Conquistada em "+formatDate(b.trophyAt)+" 🎉",13,MUTED,false));
+            col.addView(platinaPill());
+            TextView nm=text(b.name,20,TEXT,true); nm.setMaxLines(2);
+            nm.setPadding(0,dp(5),0,dp(2)); col.addView(nm);
+            col.addView(text(b.trophyAt.isEmpty()?"Discografia completa"
+                :"Conquistada em "+formatDate(b.trophyAt),13,MUTED,false));
             r.addView(col); c.addView(r);
             c.setOnClickListener(v->showMain(2));
             root.addView(c);
         }
-        if(!anyPlat) root.addView(text("Nenhuma Platina ainda — complete uma discografia para conquistar a primeira. 🏆",14,MUTED,false));
+        if(!anyPlat) root.addView(text("Nenhuma Platina ainda — complete uma discografia para conquistar a primeira.",14,MUTED,false));
         Band nb=null; Album na=null; int bestRem=Integer.MAX_VALUE;
         for(Band b:bands) for(Album a:b.albums){
             int rem=a.tracks.size()-heardTracks(a);
             if(rem>0 && heardTracks(a)>0 && rem<bestRem){bestRem=rem;nb=b;na=a;}
         }
         if(na!=null){
-            TextView sec2=text("🎯 Próximo troféu",17,TEXT,true);
-            sec2.setPadding(0,dp(6),0,dp(10)); root.addView(sec2);
+            root.addView(sectionTitle("target",ACCENT,"Próximo troféu",18));
             LinearLayout c=card();
             LinearLayout r=new LinearLayout(this); r.setGravity(Gravity.CENTER_VERTICAL);
             r.addView(coverView(na.cover,slug(nb.name)+"__"+slug(na.title)+".jpg",na.title,56));
@@ -921,8 +1170,11 @@ public class MainActivity extends Activity {
             col.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
             TextView nm=text(na.title+" — "+nb.name,16,TEXT,true); nm.setMaxLines(2); col.addView(nm);
             col.addView(text("Faltam "+bestRem+(bestRem==1?" faixa":" faixas")
-                +" para o Disco de Ouro 🥇",13,ACCENT,false));
-            r.addView(col); c.addView(r);
+                +" para o Disco de Ouro",13,ACCENT,false));
+            r.addView(col);
+            IconView chev=icon("chevron",MUTED,18);
+            ((LinearLayout.LayoutParams)chev.getLayoutParams()).rightMargin=0;
+            r.addView(chev); c.addView(r);
             c.addView(bar(pct(heardTracks(na),na.tracks.size()),ACCENT));
             int bi=bands.indexOf(nb), ai=nb.albums.indexOf(na);
             c.setOnClickListener(v->showTracks(bi,ai));
@@ -930,8 +1182,7 @@ public class MainActivity extends Activity {
         }
         // Descobertas: seção do Início (não é aba)
         if(!detected.isEmpty()){
-            TextView sec3=text("🎧 Descobertas",17,TEXT,true);
-            sec3.setPadding(0,dp(6),0,dp(4)); root.addView(sec3);
+            root.addView(sectionTitle("headphones",ACCENT,"Descobertas",18));
             TextView dsub=text("Artistas fora do registro com 5 ou mais músicas ouvidas. Você decide:",13,MUTED,false);
             dsub.setPadding(0,0,0,dp(10)); root.addView(dsub);
             addDetectedCards(root);
@@ -941,7 +1192,8 @@ public class MainActivity extends Activity {
 
     LinearLayout buildProfilePage(){
         LinearLayout root=rootLayout(); root.setPadding(dp(16),dp(10),dp(16),dp(24));
-        root.addView(text("Perfil 📊",21,TEXT,true));
+        LinearLayout profTitle=sectionTitle("chart",ACCENT,"Perfil",22);
+        profTitle.setPadding(0,0,0,0); root.addView(profTitle);
         TextView sub=text("Suas estatísticas de música",14,MUTED,false);
         sub.setPadding(0,dp(3),0,dp(14)); root.addView(sub);
         int tot=0,hea=0,albums=0,albumsDone=0;
@@ -951,10 +1203,14 @@ public class MainActivity extends Activity {
         try{ if(!statsJson.isEmpty()) st=new JSONObject(statsJson); }catch(Exception ignored){}
         // números principais
         LinearLayout c=card();
-        if(st!=null && st.optInt("totalListens",-1)>=0)
-            c.addView(text("🎧 "+st.optInt("totalListens")+" músicas ouvidas no total (ListenBrainz)",17,TEXT,true));
-        else if(lbUser.isEmpty())
-            c.addView(text("Conecte seu usuário do ListenBrainz nas Configurações (⚙) para ver quantas músicas você ouviu no total.",14,MUTED,false));
+        if(st!=null && st.optInt("totalListens",-1)>=0){
+            LinearLayout totRow=new LinearLayout(this); totRow.setGravity(Gravity.CENTER_VERTICAL);
+            totRow.addView(icon("headphones",ACCENT,20));
+            TextView totTxt=text(st.optInt("totalListens")+" músicas ouvidas no total (ListenBrainz)",17,TEXT,true);
+            totTxt.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
+            totRow.addView(totTxt); c.addView(totRow);
+        } else if(lbUser.isEmpty())
+            c.addView(text("Conecte seu usuário do ListenBrainz nas Configurações para ver quantas músicas você ouviu no total.",14,MUTED,false));
         else
             c.addView(text(statsLoading?"Buscando suas estatísticas no ListenBrainz…"
                 :"Estatísticas do ListenBrainz ainda não carregadas.",14,MUTED,false));
@@ -963,7 +1219,8 @@ public class MainActivity extends Activity {
         root.addView(c);
         if(st!=null){
             LinearLayout top=card();
-            top.addView(text("⭐ Mais ouvidos",17,TEXT,true));
+            LinearLayout topTitle=sectionTitle("star",ACCENT,"Mais ouvidos",17);
+            topTitle.setPadding(0,0,0,dp(6)); top.addView(topTitle);
             String genre=st.optString("genre","");
             if(!genre.isEmpty()) top.addView(text("Gênero mais ouvido: "+genre,15,TEXT,false));
             if(!st.optString("topArtist","").isEmpty())
@@ -978,8 +1235,7 @@ public class MainActivity extends Activity {
             root.addView(top);
         }
         // progresso por banda
-        TextView sec=text("Progresso por banda",17,TEXT,true);
-        sec.setPadding(0,dp(6),0,dp(10)); root.addView(sec);
+        root.addView(sectionTitle("chart",ACCENT,"Progresso por banda",18));
         if(bands.isEmpty()) root.addView(text("Nenhuma banda ainda.",14,MUTED,false));
         for(Band b:bands){
             int bt=totalTracks(b), bh=heardTracks(b), p=pct(bh,bt);
@@ -1102,10 +1358,10 @@ public class MainActivity extends Activity {
     LinearLayout buildBandsPage(){
         LinearLayout root=rootLayout(); root.setPadding(dp(16),dp(10),dp(16),dp(24));
         LinearLayout row=new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView sb=text("Suas bandas",17,TEXT,true);
+        TextView sb=text("Bandas",22,TEXT,true);
         sb.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
         row.addView(sb);
-        Button add=button("+ Adicionar banda",BLUE,Color.WHITE);
+        Button add=button("+ Adicionar banda",Color.parseColor("#2F7BFF"),Color.WHITE);
         add.setTextSize(14);
         LinearLayout.LayoutParams alp=new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,dp(44)); alp.topMargin=0;
@@ -1122,22 +1378,28 @@ public class MainActivity extends Activity {
             top.addView(coverView(b.image,"band__"+slug(b.name)+".jpg",b.name,56));
             LinearLayout info=new LinearLayout(this); info.setOrientation(LinearLayout.VERTICAL);
             info.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
-            LinearLayout nr=new LinearLayout(this);
-            TextView name=text((b.trophyAt!=null?"🏆 ":"")+b.name,19,TEXT,true);
+            LinearLayout nr=new LinearLayout(this); nr.setGravity(Gravity.CENTER_VERTICAL);
+            TextView name=text(b.name,18,TEXT,true);
             name.setMaxLines(2); name.setEllipsize(android.text.TextUtils.TruncateAt.END);
             name.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
-            nr.addView(name); nr.addView(text(p+"%",19,p==100?ACCENT:BLUE,true));
+            nr.addView(name);
+            if(b.trophyAt!=null){ IconView cr=icon("crown",ACCENT,18);
+                ((LinearLayout.LayoutParams)cr.getLayoutParams()).rightMargin=dp(6); nr.addView(cr); }
+            nr.addView(text(p+"%",18,p==100?ACCENT:BLUE,true));
             info.addView(nr);
             Object[] nx=nextOf(b);
             String detail;
-            if(nx==null && total>0) detail="🏆 Platina conquistada — discografia zerada!";
+            if(nx==null && total>0) detail="Platina conquistada — discografia zerada!";
             else if(nx!=null){ Album a=(Album)nx[0]; int ti=(int)nx[1];
                 detail="Próxima: "+(ti+1)+". "+a.tracks.get(ti).title+" — "+a.title; }
             else detail=b.albums.size()+" álbuns";
             TextView dt=text(detail,13,p==100?ACCENT:MUTED,false); dt.setMaxLines(2);
             info.addView(dt);
             info.addView(text(heard+" de "+total+" faixas • "+b.albums.size()+" álbuns",12,MUTED,false));
-            top.addView(info); c.addView(top);
+            top.addView(info);
+            IconView chev=icon("chevron",MUTED,18);
+            ((LinearLayout.LayoutParams)chev.getLayoutParams()).rightMargin=0;
+            top.addView(chev); c.addView(top);
             c.addView(bar(p,p==100?ACCENT:BLUE));
             c.setOnClickListener(v->showAlbums(idx));
             c.setOnLongClickListener(v->{confirmDeleteBand(idx);return true;});
@@ -1153,7 +1415,8 @@ public class MainActivity extends Activity {
         int masters=0,albumGot=0,albumTotal=0;
         for(Band b:bands){ if(b.trophyAt!=null)masters++;
             for(Album a:b.albums){albumTotal++; if(a.trophyAt!=null)albumGot++;} }
-        root.addView(text("Sala de Troféus 🏆",21,TEXT,true));
+        LinearLayout salaTitle=sectionTitle("trophy",ACCENT,"Sala de Troféus",22);
+        salaTitle.setPadding(0,0,0,0); root.addView(salaTitle);
         TextView sub=text(masters+" Platina"+(masters==1?"":"s")+" • "+albumGot+" de "+albumTotal
             +" Discos de Ouro",14,MUTED,false);
         sub.setPadding(0,dp(3),0,dp(14)); root.addView(sub);
@@ -1163,19 +1426,21 @@ public class MainActivity extends Activity {
         }
         // Platinas em destaque
         for(Band b:bands) if(b.trophyAt!=null){
-            LinearLayout c=card(); c.setBackground(rounded(Color.parseColor("#2A2110"),16));
+            LinearLayout c=card();
+            c.setBackground(gradient(Color.parseColor("#2E2008"),Color.parseColor("#171106"),18,Color.parseColor("#8A6414")));
             LinearLayout r=new LinearLayout(this); r.setGravity(Gravity.CENTER_VERTICAL);
-            r.addView(coverView(b.image,"band__"+slug(b.name)+".jpg",b.name,64));
+            r.addView(medal(96));
             LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL);
             col.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
-            col.addView(text("🏆 PLATINA",13,ACCENT,true));
-            TextView nm=text(b.name,19,TEXT,true); nm.setMaxLines(2); col.addView(nm);
-            col.addView(text(b.trophyAt.isEmpty()?"Discografia completa 🎉"
-                :"Conquistada em "+formatDate(b.trophyAt)+" 🎉",13,MUTED,false));
-            r.addView(col); r.addView(medal(84)); c.addView(r);
-            Button share=shareButton(); share.setOnClickListener(v->shareAchievement(b,null));
+            col.addView(platinaPill());
+            TextView nm=text(b.name,20,TEXT,true); nm.setMaxLines(2);
+            nm.setPadding(0,dp(5),0,dp(2)); col.addView(nm);
+            col.addView(text(b.trophyAt.isEmpty()?"Discografia completa"
+                :"Conquistada em "+formatDate(b.trophyAt),13,MUTED,false));
+            r.addView(col); c.addView(r);
+            LinearLayout share=shareButton(); share.setOnClickListener(v->shareAchievement(b,null));
             c.addView(share);
-            c.setOnClickListener(v->showCelebration(b,null,"🏆 PLATINA!",
+            c.setOnClickListener(v->showCelebration(b,null,"PLATINA!",
                 "Discografia completa: "+b.name,b.trophyAt));
             root.addView(c);
         }
@@ -1187,8 +1452,7 @@ public class MainActivity extends Activity {
         }
         if(na!=null){
             final Band fb=nb; final Album fa=na;
-            TextView sec=text("🎯 Próximo troféu",17,TEXT,true);
-            sec.setPadding(0,dp(6),0,dp(10)); root.addView(sec);
+            root.addView(sectionTitle("target",ACCENT,"Próximo troféu",18));
             LinearLayout c=card();
             LinearLayout r=new LinearLayout(this); r.setGravity(Gravity.CENTER_VERTICAL);
             r.addView(coverView(na.cover,slug(nb.name)+"__"+slug(na.title)+".jpg",na.title,56));
@@ -1196,8 +1460,11 @@ public class MainActivity extends Activity {
             col.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
             TextView nm=text(na.title+" — "+nb.name,16,TEXT,true); nm.setMaxLines(2); col.addView(nm);
             col.addView(text("Faltam "+bestRem+(bestRem==1?" faixa":" faixas")
-                +" para o Disco de Ouro 🥇",13,ACCENT,false));
-            r.addView(col); c.addView(r);
+                +" para o Disco de Ouro",13,ACCENT,false));
+            r.addView(col);
+            IconView chev=icon("chevron",MUTED,18);
+            ((LinearLayout.LayoutParams)chev.getLayoutParams()).rightMargin=0;
+            r.addView(chev); c.addView(r);
             c.addView(bar(pct(heardTracks(na),na.tracks.size()),ACCENT));
             int bi=bands.indexOf(nb), ai=nb.albums.indexOf(na);
             c.setOnClickListener(v->showTracks(bi,ai));
@@ -1208,8 +1475,7 @@ public class MainActivity extends Activity {
         for(Band b:bands) for(Album a:b.albums) if(a.trophyAt!=null) recent.add(new Object[]{b,a});
         Collections.sort(recent,(x,y)->((Album)y[1]).trophyAt.compareTo(((Album)x[1]).trophyAt));
         if(!recent.isEmpty()){
-            TextView sec=text("🥇 Discos de Ouro recentes",17,TEXT,true);
-            sec.setPadding(0,dp(6),0,dp(10)); root.addView(sec);
+            root.addView(sectionTitle("trophy",ACCENT,"Discos de Ouro recentes",18));
             HorizontalScrollView hs=new HorizontalScrollView(this);
             hs.setHorizontalScrollBarEnabled(false);
             LinearLayout shelf=new LinearLayout(this);
@@ -1235,10 +1501,9 @@ public class MainActivity extends Activity {
             hs.addView(shelf); root.addView(hs);
         }
         // Prateleira por banda
-        TextView sec2=text("Prateleira por banda",17,TEXT,true);
-        sec2.setPadding(0,dp(14),0,dp(10)); root.addView(sec2);
+        root.addView(sectionTitle("music",ACCENT,"Prateleira por banda",18));
         for(Band b:bands){
-            TextView bh=text((b.trophyAt!=null?"🏆 ":"")+b.name,15,TEXT,true);
+            TextView bh=text(b.name,16,TEXT,true);
             bh.setMaxLines(2); bh.setPadding(0,dp(6),0,dp(8)); root.addView(bh);
             for(Album a:b.albums){
                 boolean has=a.trophyAt!=null;
@@ -1248,16 +1513,19 @@ public class MainActivity extends Activity {
                 r.addView(coverView(a.cover,slug(b.name)+"__"+slug(a.title)+".jpg",a.title,48));
                 LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL);
                 col.setLayoutParams(new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
-                TextView nm=text((has?"🥇 ":"🔒 ")+a.title+(a.year>0?" ("+a.year+")":""),15,has?TEXT:MUTED,true);
-                nm.setMaxLines(2); col.addView(nm);
-                col.addView(text(has?(a.trophyAt.isEmpty()?"Disco de Ouro 🎉"
-                    :"Disco de Ouro em "+formatDate(a.trophyAt)+" 🎉")
+                LinearLayout nmRow=new LinearLayout(this); nmRow.setGravity(Gravity.CENTER_VERTICAL);
+                if(!has){ IconView lk=icon("lock",MUTED,15);
+                    ((LinearLayout.LayoutParams)lk.getLayoutParams()).rightMargin=dp(6); nmRow.addView(lk); }
+                TextView nm=text(a.title+(a.year>0?" ("+a.year+")":""),15,has?TEXT:MUTED,true);
+                nm.setMaxLines(2); nmRow.addView(nm); col.addView(nmRow);
+                col.addView(text(has?(a.trophyAt.isEmpty()?"Disco de Ouro"
+                    :"Disco de Ouro em "+formatDate(a.trophyAt))
                     :heard+" de "+total+" faixas • "+p+"%",13,MUTED,false));
                 r.addView(col);
                 if(has) r.addView(trophyIcon(false,44));
                 c.addView(r);
                 if(has){ final Band fb2=b; final Album fa2=a;
-                    Button share=shareButton();
+                    LinearLayout share=shareButton();
                     share.setOnClickListener(v->shareAchievement(fb2,fa2));
                     c.addView(share); }
                 c.addView(bar(p,has?ACCENT:BLUE));
@@ -1268,7 +1536,7 @@ public class MainActivity extends Activity {
             if(b.trophyAt==null){
                 int p=pct(heardTracks(b),totalTracks(b));
                 int rem=totalTracks(b)-heardTracks(b);
-                TextView t=text("🔒 Platina de "+b.name+": "+p+"% • faltam "+rem
+                TextView t=text("Platina de "+b.name+": "+p+"% • faltam "+rem
                     +(rem==1?" faixa":" faixas"),13,MUTED,false);
                 t.setPadding(0,0,0,dp(10)); root.addView(t);
             }
@@ -1294,7 +1562,7 @@ public class MainActivity extends Activity {
                 sm.setPadding(0,dp(4),0,0); c.addView(sm);
             }
             LinearLayout btnRow=new LinearLayout(this);
-            Button add=button("➕ Adicionar",ACCENT,Color.BLACK);
+            Button add=button("+ Adicionar",ACCENT,Color.BLACK);
             add.setLayoutParams(new LinearLayout.LayoutParams(0,dp(50),1));
             add.setOnClickListener(v->acceptDetected(d)); btnRow.addView(add);
             Button ign=button("Ignorar",CARD2,TEXT);
@@ -1315,7 +1583,7 @@ public class MainActivity extends Activity {
         Band b = bands.get(bandIdx);
         LinearLayout root = rootLayout();
         int p = pct(heardTracks(b), totalTracks(b));
-        root.addView(headerBox((b.trophyAt != null ? "🏆 " : "") + b.name,
+        root.addView(headerBox(b.name,
                 p + "% da discografia ouvida • " + b.albums.size() + " álbuns"));
 
         if (b.albums.isEmpty())
@@ -1333,14 +1601,13 @@ public class MainActivity extends Activity {
             infoCol.setLayoutParams(new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             LinearLayout row = new LinearLayout(this);
-            TextView name = text((a.trophyAt != null ? "🥇 " : ap == 100 && total > 0 ? "✅ " : "")
-                    + a.title + (a.year > 0 ? " (" + a.year + ")" : ""), 17, TEXT, true);
+            TextView name = text(a.title + (a.year > 0 ? " (" + a.year + ")" : ""), 17, TEXT, true);
             name.setMaxLines(2);
             name.setEllipsize(android.text.TextUtils.TruncateAt.END);
             name.setLayoutParams(new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             row.addView(name);
-            row.addView(text(ap + "%", 17, ap == 100 ? GREEN : BLUE, true));
+            row.addView(text(ap + "%", 17, ap == 100 ? ACCENT : BLUE, true));
             infoCol.addView(row);
             String detail = heard + " de " + total + " faixas";
             if (ap < 100) {
@@ -1349,13 +1616,13 @@ public class MainActivity extends Activity {
             infoCol.addView(text(detail, 13, MUTED, false));
             topRow.addView(infoCol);
             c.addView(topRow);
-            c.addView(bar(ap, ap == 100 ? GREEN : BLUE));
+            c.addView(bar(ap, ap == 100 ? ACCENT : BLUE));
             c.setOnClickListener(v -> showTracks(bandIdx, idx));
             c.setOnLongClickListener(v -> { confirmDeleteAlbum(bandIdx, idx); return true; });
             root.addView(c);
         }
 
-        Button add = button("+ Adicionar álbum", BLUE, Color.WHITE);
+        Button add = button("+ Adicionar álbum", Color.parseColor("#2F7BFF"), Color.WHITE);
         add.setOnClickListener(v -> promptAlbum(bandIdx));
         root.addView(add);
 
@@ -1392,7 +1659,7 @@ public class MainActivity extends Activity {
             row.setGravity(Gravity.CENTER_VERTICAL);
             CheckBox cb = new CheckBox(this);
             cb.setChecked(t.heard);
-            cb.setButtonTintList(android.content.res.ColorStateList.valueOf(GREEN));
+            cb.setButtonTintList(android.content.res.ColorStateList.valueOf(ACCENT));
             cb.setOnCheckedChangeListener((v, checked) -> {
                 boolean wasAlbum = albumComplete(a), wasBand = complete(b);
                 t.heard = checked; t.manualOff = !checked; save();
@@ -1405,11 +1672,11 @@ public class MainActivity extends Activity {
             name.setLayoutParams(new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             row.addView(name);
-            Button play=new Button(this);
-            play.setText("▶"); play.setTextColor(Color.BLACK); play.setTextSize(15);
-            play.setTypeface(Typeface.DEFAULT_BOLD);
-            play.setBackground(rounded(ACCENT,22)); play.setAllCaps(false);
-            play.setMinWidth(0); play.setMinimumWidth(0); play.setPadding(0,0,0,0);
+            LinearLayout play=new LinearLayout(this); play.setGravity(Gravity.CENTER);
+            play.setBackground(roundedStroke(ACCENT,22,ACCENT,1));
+            IconView playIc=icon("play",Color.BLACK,19);
+            ((LinearLayout.LayoutParams)playIc.getLayoutParams()).rightMargin=0;
+            play.addView(playIc);
             LinearLayout.LayoutParams plp=new LinearLayout.LayoutParams(dp(44),dp(44));
             plp.leftMargin=dp(8); play.setLayoutParams(plp);
             play.setContentDescription("Ouvir "+t.title+", de "+b.name+", no "+streamingLabel());
@@ -1423,8 +1690,8 @@ public class MainActivity extends Activity {
         }
 
         boolean allHeard = total > 0 && heard == total;
-        Button markAll = button(allHeard ? "Desmarcar álbum inteiro" : "✅ Marcar álbum inteiro como ouvido",
-                allHeard ? CARD2 : GREEN, allHeard ? TEXT : Color.BLACK);
+        Button markAll = button(allHeard ? "Desmarcar álbum inteiro" : "Marcar álbum inteiro como ouvido",
+                allHeard ? CARD2 : ACCENT, allHeard ? TEXT : Color.BLACK);
         markAll.setOnClickListener(v -> {
             boolean wasAlbum = albumComplete(a), wasBand = complete(b);
             for (Track t : a.tracks) { t.heard = !allHeard; t.manualOff = allHeard; }
@@ -1434,7 +1701,7 @@ public class MainActivity extends Activity {
         });
         root.addView(markAll);
 
-        Button add = button("+ Adicionar faixa", BLUE, Color.WHITE);
+        Button add = button("+ Adicionar faixa", Color.parseColor("#2F7BFF"), Color.WHITE);
         add.setOnClickListener(v -> promptText("Nova faixa", "Nome da faixa", name -> {
             Track t = new Track(); t.title = name; a.tracks.add(t);
             save(); checkTrophy(b); showTracks(bandIdx, albumIdx); autoComplete(true);
@@ -1498,10 +1765,12 @@ public class MainActivity extends Activity {
         } catch (Exception e) { return iso; }
     }
 
-    /** Celebração elaborada estilo PlayStation: troféu dourado, raios e confete. */
+    /** Celebração como no Muse: medalha/disco com raios dourados e brilho,
+     *  confete equilibrado, sem emojis, botões no fluxo (não no canto). */
     void showCelebration(Band band, Album album, String headline, String detail, String dateIso) {
         boolean master = album == null && band != null;
         android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+        frame.setBackground(gradient(Color.parseColor("#1B0B3D"), BG, 24, BORDER));
         ConfettiView confetti = new ConfettiView(this);
         frame.addView(confetti, new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -1509,66 +1778,70 @@ public class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
-        box.setPadding(dp(24), dp(28), dp(24), dp(16));
+        box.setPadding(dp(24), dp(26), dp(24), dp(22));
 
-        if (album != null && band != null) {
-            LinearLayout coverRow = new LinearLayout(this);
-            coverRow.setGravity(Gravity.CENTER_HORIZONTAL);
-            coverRow.addView(coverView(album.cover,
-                    slug(band.name) + "__" + slug(album.title) + ".jpg", album.title, 110));
-            box.addView(coverRow);
-        } else if (band != null) {
-            LinearLayout coverRow = new LinearLayout(this);
-            coverRow.setGravity(Gravity.CENTER_HORIZONTAL);
-            coverRow.addView(coverView(band.image, "band__" + slug(band.name) + ".jpg",
-                    band.name, 110));
-            box.addView(coverRow);
-        }
+        // medalha Platina (ou disco de ouro) grande, com a capa dentro quando houver
         LinearLayout iconRow = new LinearLayout(this);
         iconRow.setGravity(Gravity.CENTER_HORIZONTAL);
-        View icon = trophyIcon(master, master ? 112 : 88);
+        View icon;
+        if (master) { icon = medal(150); }
+        else { icon = trophyIcon(false, 118); }
         ((LinearLayout.LayoutParams)icon.getLayoutParams()).rightMargin = 0;
         iconRow.addView(icon);
         box.addView(iconRow);
-        TextView t1 = text(headline, master ? 24 : 20, ACCENT, true);
-        t1.setGravity(Gravity.CENTER); t1.setPadding(0, dp(8), 0, dp(2));
+        if (band != null) {
+            LinearLayout coverRow = new LinearLayout(this);
+            coverRow.setGravity(Gravity.CENTER_HORIZONTAL);
+            coverRow.setPadding(0, dp(10), 0, 0);
+            View cov = album != null
+                ? coverView(album.cover, slug(band.name) + "__" + slug(album.title) + ".jpg", album.title, 72)
+                : coverView(band.image, "band__" + slug(band.name) + ".jpg", band.name, 72);
+            ((LinearLayout.LayoutParams)cov.getLayoutParams()).rightMargin = 0;
+            coverRow.addView(cov);
+            box.addView(coverRow);
+        }
+        TextView t1 = text(headline, master ? 26 : 22, ACCENT, true);
+        t1.setGravity(Gravity.CENTER); t1.setPadding(0, dp(12), 0, dp(4));
         box.addView(t1);
-        TextView t2 = text(detail, 17, TEXT, true);
+        TextView t2 = text(detail, 18, TEXT, true);
         t2.setGravity(Gravity.CENTER);
         box.addView(t2);
         String sub = master
-                ? "Você ouviu 100% da discografia. Isso é para poucos! 🎉"
-                : "Álbum 100% ouvido. Parabéns! 🎉";
+                ? "Você ouviu 100% da discografia. Isso é para poucos!"
+                : "Álbum 100% ouvido. Parabéns!";
         if (dateIso != null && !dateIso.isEmpty())
             sub += "\nConquistado em " + formatDate(dateIso);
         TextView t3 = text(sub, 14, MUTED, false);
-        t3.setGravity(Gravity.CENTER); t3.setPadding(0, dp(6), 0, 0);
+        t3.setGravity(Gravity.CENTER); t3.setPadding(0, dp(6), 0, dp(4));
         box.addView(t3);
-        if (band != null) {
-            Button share = shareButton();
-            share.setOnClickListener(v -> shareAchievement(band, album));
-            box.addView(share);
-        }
         frame.addView(box);
 
         AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setView(frame)
-                .setPositiveButton(master ? "Demais! 🏆🎉" : "Boa! 🎉", null)
                 .create();
         dialog.setOnDismissListener(d -> {
             Runnable next = celebrationNext; celebrationNext = null;
             if (next != null) next.run();
         });
+        // botões dentro do fluxo, centralizados, estilo Muse
+        if (band != null) {
+            LinearLayout share = shareButton();
+            share.setOnClickListener(v -> shareAchievement(band, album));
+            LinearLayout shareRow = new LinearLayout(this);
+            shareRow.setGravity(Gravity.CENTER_HORIZONTAL);
+            shareRow.addView(share);
+            box.addView(shareRow);
+        }
+        Button ok = button(master ? "Demais!" : "Boa!", ACCENT, Color.BLACK);
+        ok.setOnClickListener(v -> dialog.dismiss());
+        box.addView(ok);
         dialog.show();
         if (dialog.getWindow() != null)
-            dialog.getWindow().setBackgroundDrawable(rounded(CARD, 20));
-        Button ok = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-        if (ok != null) ok.setTextColor(ACCENT);
-        // troféu surgindo com escala + balanço, confete caindo
+            dialog.getWindow().setBackgroundDrawable(rounded(BG, 24));
         icon.setScaleX(0.2f); icon.setScaleY(0.2f); icon.setAlpha(0f);
         icon.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(650)
                 .setInterpolator(new DecelerateInterpolator()).start();
-        ObjectAnimator swing = ObjectAnimator.ofFloat(icon, "rotation", -8f, 8f, -5f, 5f, 0f);
+        ObjectAnimator swing = ObjectAnimator.ofFloat(icon, "rotation", -6f, 6f, -3f, 3f, 0f);
         swing.setDuration(1100); swing.setStartDelay(500); swing.start();
         confetti.start();
     }
@@ -1576,8 +1849,8 @@ public class MainActivity extends Activity {
     /** Confete + raios dourados desenhados por código (sem biblioteca). */
     class ConfettiView extends View {
         final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        final int[] colors = {ACCENT, GREEN, BLUE,
-                Color.parseColor("#FF5C8A"), Color.parseColor("#B388FF"), TEXT};
+        final int[] colors = {ACCENT, Color.parseColor("#FFD95E"), BLUE,
+                Color.parseColor("#B388FF"), TEXT};
         float progress = 0f;
         ConfettiView(android.content.Context c) { super(c); }
         void start() {
@@ -1594,19 +1867,25 @@ public class MainActivity extends Activity {
             super.onDraw(canvas);
             int w = getWidth(), h = getHeight();
             if (w == 0 || h == 0) return;
-            // raios dourados atrás do troféu
+            // brilho radial + raios dourados atrás do troféu
+            float cx = w / 2f, cy = h * 0.30f;
+            paint.setStyle(Paint.Style.FILL);
+            for (int i = 5; i >= 1; i--) {
+                paint.setColor(ACCENT);
+                paint.setAlpha(10 + (5 - i) * 9);
+                canvas.drawCircle(cx, cy, dp(38) * i * (0.55f + 0.45f * progress), paint);
+            }
             paint.setColor(ACCENT);
-            float cx = w / 2f, cy = h * 0.34f;
-            for (int i = 0; i < 12; i++) {
-                double ang = Math.PI * 2 * i / 12 + progress * 0.6;
-                float r1 = dp(56), r2 = dp(56) + dp(46) * (0.4f + 0.6f * progress);
-                paint.setAlpha((int) (90 * (1f - progress * 0.5f)));
-                paint.setStrokeWidth(dp(5));
+            for (int i = 0; i < 16; i++) {
+                double ang = Math.PI * 2 * i / 16 + progress * 0.35;
+                float r1 = dp(62), r2 = dp(62) + dp(58) * (0.4f + 0.6f * progress);
+                paint.setAlpha((int) (150 * (1f - progress * 0.45f)));
+                paint.setStrokeWidth(dp(4));
                 canvas.drawLine(cx + (float) Math.cos(ang) * r1, cy + (float) Math.sin(ang) * r1,
                         cx + (float) Math.cos(ang) * r2, cy + (float) Math.sin(ang) * r2, paint);
             }
             // confete caindo
-            for (int i = 0; i < 90; i++) {
+            for (int i = 0; i < 64; i++) {
                 float x0 = rnd(i) * w;
                 float speed = 0.55f + rnd(i + 500) * 0.7f;
                 float y = ((rnd(i + 1000) + progress * speed) % 1.15f) * h;
@@ -1693,19 +1972,20 @@ public class MainActivity extends Activity {
 
     /** Botão de compartilhar compacto e discreto (como no Muse): pílula
      *  pequena em CARD2 com texto dourado, nunca barra larga amarela. */
-    Button shareButton() {
-        Button b = new Button(this);
-        b.setText("📤 Compartilhar conquista");
-        b.setTextColor(ACCENT); b.setTextSize(13);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setBackground(rounded(CARD2, 20));
-        b.setAllCaps(false);
-        b.setMinWidth(0); b.setMinimumWidth(0);
-        b.setPadding(dp(14), 0, dp(14), 0);
+    LinearLayout shareButton() {
+        LinearLayout b = new LinearLayout(this);
+        b.setGravity(Gravity.CENTER_VERTICAL);
+        b.setBackground(roundedStroke(Color.parseColor("#171106"),22,ACCENT,1));
+        b.setPadding(dp(16), dp(9), dp(18), dp(9));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
-        lp.topMargin = dp(10);
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(12);
         b.setLayoutParams(lp);
+        IconView sh = icon("share", ACCENT, 17);
+        ((LinearLayout.LayoutParams)sh.getLayoutParams()).rightMargin = dp(8);
+        b.addView(sh);
+        b.addView(text("Compartilhar conquista", 14, ACCENT, true));
+        b.setContentDescription("Compartilhar conquista");
         return b;
     }
 
@@ -1800,7 +2080,7 @@ public class MainActivity extends Activity {
                     ini += Character.toUpperCase(w.charAt(0));
                 if (ini.length() >= 2) break;
             }
-            drawFit(c, ini.isEmpty() ? "♪" : ini, cx, coverY + cover / 2f + 52, 150, ACCENT, true, maxW, p);
+            drawFit(c, ini.isEmpty() ? "ZD" : ini, cx, coverY + cover / 2f + 52, 150, ACCENT, true, maxW, p);
         }
         // título, subtítulo, detalhe e data — cada um na sua linha, sem cortar
         drawTitle(c, platina ? band.name : album.title, cx, 948, maxW, p);
@@ -1979,6 +2259,16 @@ public class MainActivity extends Activity {
         return n.replaceAll("[^a-z0-9]+", "_").replaceAll("^_+|_+$", "");
     }
 
+    void roundCorners(View v, int radiusDp) {
+        final float rad = dp(radiusDp);
+        v.setClipToOutline(true);
+        v.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), rad);
+            }
+        });
+    }
+
     View coverView(String localFile, String asset, String title, int sizeDp) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp));
         lp.rightMargin = dp(12);
@@ -1992,6 +2282,7 @@ public class MainActivity extends Activity {
                         iv.setImageBitmap(bmp);
                         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
                         iv.setLayoutParams(lp);
+                        roundCorners(iv, 12);
                         iv.setContentDescription("Capa de " + title);
                         return iv;
                     }
@@ -2005,6 +2296,7 @@ public class MainActivity extends Activity {
                 iv.setImageBitmap(bmp);
                 iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 iv.setLayoutParams(lp);
+                roundCorners(iv, 12);
                 iv.setContentDescription("Capa de " + title);
                 return iv;
             }
@@ -2015,7 +2307,7 @@ public class MainActivity extends Activity {
             if (!w.isEmpty() && Character.isLetterOrDigit(w.charAt(0))) ini.append(Character.toUpperCase(w.charAt(0)));
             if (ini.length() >= 2) break;
         }
-        TextView ph = text(ini.length() == 0 ? "💿" : ini.toString(), sizeDp / 3, ACCENT, true);
+        TextView ph = text(ini.length() == 0 ? "ZD" : ini.toString(), sizeDp / 3, ACCENT, true);
         ph.setGravity(Gravity.CENTER);
         ph.setBackground(rounded(CARD2, 10));
         ph.setLayoutParams(lp);
@@ -2026,11 +2318,15 @@ public class MainActivity extends Activity {
     void showSettings() {
         enterScreen(4, -1, -1);
         LinearLayout root = rootLayout();
-        root.addView(headerBox("⚙ Configurações", "Conexão, backup e sobre o aplicativo"));
+        LinearLayout setTitle=sectionTitle("gear",ACCENT,"Configurações",26);
+        setTitle.setPadding(0,0,0,0); root.addView(setTitle);
+        TextView setSub=text("Conexão, backup e sobre o aplicativo",14,MUTED,false);
+        setSub.setPadding(0,dp(3),0,dp(14)); root.addView(setSub);
 
         // Conexão API (ListenBrainz)
         LinearLayout api = card();
-        api.addView(text("🔗 Conexão com o ArchiveTune (API ListenBrainz)", 17, TEXT, true));
+        LinearLayout apiTitle=sectionTitle("link",ACCENT,"Conexão com o ArchiveTune (API ListenBrainz)",17);
+        apiTitle.setPadding(0,0,0,dp(2)); api.addView(apiTitle);
         TextView apiTxt = text("No ArchiveTune, cole o token da sua conta ListenBrainz para ele "
                 + "registrar o que você ouve. Aqui basta o seu nome de usuário do ListenBrainz "
                 + "(leitura pública — sem token e sem senha neste aplicativo). Ao sincronizar, as "
@@ -2047,7 +2343,7 @@ public class MainActivity extends Activity {
         api.addView(userInput);
         if (!lastSync.isEmpty())
             api.addView(text("Última sincronização: " + lastSync, 12, MUTED, false));
-        Button sync = button("🔄 Sincronizar agora", ACCENT, Color.BLACK);
+        Button sync = button("Sincronizar agora", ACCENT, Color.BLACK);
         sync.setOnClickListener(v -> {
             String u = userInput.getText().toString().trim();
             if (u.isEmpty()) {
@@ -2081,7 +2377,8 @@ public class MainActivity extends Activity {
 
         // Onde ouvir (play por faixa)
         LinearLayout where = card();
-        where.addView(text("▶ Onde ouvir", 17, TEXT, true));
+        LinearLayout whereTitle=sectionTitle("play",ACCENT,"Onde ouvir",17);
+        whereTitle.setPadding(0,0,0,dp(2)); where.addView(whereTitle);
         TextView whereTxt = text("O botão de play de cada faixa abre a busca da música neste "
                 + "serviço, sem marcar nada no registro.", 13, MUTED, false);
         whereTxt.setPadding(0, dp(6), 0, dp(4));
@@ -2100,7 +2397,8 @@ public class MainActivity extends Activity {
 
         // Capas e discografia (APIs públicas de música)
         LinearLayout cov = card();
-        cov.addView(text("🖼 Capas e discografia (APIs de música)", 17, TEXT, true));
+        LinearLayout covTitle=sectionTitle("image",ACCENT,"Capas e discografia (APIs de música)",17);
+        covTitle.setPadding(0,0,0,dp(2)); cov.addView(covTitle);
         TextView covTxt = text("Capas e discografia se completam automaticamente ao adicionar "
                 + "banda, álbum ou música e na sincronização (álbum novo só entra sozinho se for "
                 + "lançamento posterior ao mais novo da banda; homônimo de outro artista não entra). "
@@ -2111,20 +2409,21 @@ public class MainActivity extends Activity {
                 13, MUTED, false);
         covTxt.setPadding(0, dp(6), 0, dp(4));
         cov.addView(covTxt);
-        Button upd = button("🖼 Atualizar capas", BLUE, Color.WHITE);
+        Button upd = button("Atualizar capas", Color.parseColor("#2F7BFF"), Color.WHITE);
         upd.setOnClickListener(v -> updateCovers(upd));
         cov.addView(upd);
         root.addView(cov);
 
         // Backup
         LinearLayout bk = card();
-        bk.addView(text("💾 Backup do registro", 17, TEXT, true));
+        LinearLayout bkTitle=sectionTitle("save",ACCENT,"Backup do registro",17);
+        bkTitle.setPadding(0,0,0,dp(2)); bk.addView(bkTitle);
         TextView bkTxt = text("Exporte seu registro para um arquivo JSON (guardar ou mandar para "
                 + "outro celular) e importe quando precisar. Importar substitui o registro atual.",
                 13, MUTED, false);
         bkTxt.setPadding(0, dp(6), 0, dp(4));
         bk.addView(bkTxt);
-        Button exp = button("Exportar registro", BLUE, Color.WHITE);
+        Button exp = button("Exportar registro", Color.parseColor("#2F7BFF"), Color.WHITE);
         exp.setOnClickListener(v -> {
             save();
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
@@ -2148,14 +2447,15 @@ public class MainActivity extends Activity {
 
         // Sobre
         LinearLayout about = card();
-        about.addView(text("ℹ Sobre", 17, TEXT, true));
+        LinearLayout aboutTitle=sectionTitle("info",ACCENT,"Sobre",17);
+        aboutTitle.setPadding(0,0,0,dp(2)); about.addView(aboutTitle);
         int abAlbums = 0, abTracks = 0, abHeard = 0, abGold = 0, abPlat = 0;
         for (Band b : bands) {
             abAlbums += b.albums.size(); abTracks += totalTracks(b); abHeard += heardTracks(b);
             if (b.trophyAt != null) abPlat++;
             for (Album a : b.albums) if (a.trophyAt != null) abGold++;
         }
-        TextView abTxt = text("ZeraDisco — versão 1.9\n"
+        TextView abTxt = text("ZeraDisco — versão 1.10\n"
                 + "Seu registro: " + bands.size() + (bands.size() == 1 ? " banda" : " bandas")
                 + " • " + abAlbums + " álbuns • " + abHeard + " de " + abTracks + " faixas ouvidas\n"
                 + "Conquistas: " + abGold + (abGold == 1 ? " Disco de Ouro" : " Discos de Ouro")
@@ -2170,7 +2470,7 @@ public class MainActivity extends Activity {
         root.addView(about);
 
         // Apagar dados
-        Button wipe = button("🗑 Apagar todos os dados locais", Color.parseColor("#5A1F1F"),
+        Button wipe = button("Apagar todos os dados locais", Color.parseColor("#5A1F1F"),
                 Color.parseColor("#FF9B9B"));
         wipe.setOnClickListener(v -> confirmWipe());
         root.addView(wipe);
@@ -2212,7 +2512,7 @@ public class MainActivity extends Activity {
                 try (OutputStream out = getContentResolver().openOutputStream(uri)) {
                     out.write(buf);
                 }
-                Toast.makeText(this, "Backup exportado! 💾", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "Backup exportado!", Toast.LENGTH_LONG).show();
             } catch (Exception e) {
                 Toast.makeText(this, "Não consegui exportar o backup.", Toast.LENGTH_LONG).show();
             }
@@ -2243,7 +2543,7 @@ public class MainActivity extends Activity {
                                 lastSync = root.optString("lastSync", lastSync);
                                 lastSyncTs = root.optLong("lastSyncTs", lastSyncTs);
                                 started = true; save();
-                                Toast.makeText(this, "Registro importado! ✅", Toast.LENGTH_LONG).show();
+                                Toast.makeText(this, "Registro importado!", Toast.LENGTH_LONG).show();
                                 showBands();
                             } catch (Exception e) {
                                 Toast.makeText(this, "Arquivo inválido, nada foi importado.", Toast.LENGTH_LONG).show();
@@ -2268,7 +2568,7 @@ public class MainActivity extends Activity {
     }
 
     void syncListenBrainz(String user, Button syncBtn, boolean auto) {
-        if (syncing) { if (syncBtn != null) { syncBtn.setEnabled(true); syncBtn.setText("🔄 Sincronizar agora"); } return; }
+        if (syncing) { if (syncBtn != null) { syncBtn.setEnabled(true); syncBtn.setText("Sincronizar agora"); } return; }
         syncing = true;
         new Thread(() -> {
             String error = null;
@@ -2283,7 +2583,7 @@ public class MainActivity extends Activity {
                             + (maxTs > 0 ? "&max_ts=" + maxTs : "");
                     HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
                     conn.setConnectTimeout(15000); conn.setReadTimeout(20000);
-                    conn.setRequestProperty("User-Agent", "ZeraDisco/1.9 (Android)");
+                    conn.setRequestProperty("User-Agent", "ZeraDisco/1.10 (Android)");
                     int code = conn.getResponseCode();
                     if (code == 404) { error = "Usuário \"" + user + "\" não encontrado no ListenBrainz. Confira o nome."; break; }
                     if (code != 200) { error = "O ListenBrainz respondeu com erro (" + code + "). Tente de novo mais tarde."; break; }
@@ -2319,7 +2619,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 syncing = false;
                 if (syncBtn != null) {
-                    syncBtn.setEnabled(true); syncBtn.setText("🔄 Sincronizar agora");
+                    syncBtn.setEnabled(true); syncBtn.setText("Sincronizar agora");
                 }
                 if (err != null) {
                     if (auto) return; // automática: silenciosa, tenta na próxima abertura
@@ -2368,7 +2668,7 @@ public class MainActivity extends Activity {
                 fetchStats(true);
                 if (auto) {
                     if (newly > 0 || !detected.isEmpty())
-                        Toast.makeText(this, "🎧 Sincronizado: " + newly
+                        Toast.makeText(this, "Sincronizado: " + newly
                                 + (newly == 1 ? " faixa nova marcada" : " faixas novas marcadas")
                                 + (detected.isEmpty() ? "."
                                         : " • " + detected.size() + " banda(s) descoberta(s)."),
@@ -2379,10 +2679,10 @@ public class MainActivity extends Activity {
                 }
                 String msg = newly > 0
                         ? newly + (newly == 1 ? " faixa nova foi marcada" : " faixas novas foram marcadas")
-                                + " como ouvidas. 🎧"
+                                + " como ouvidas."
                         : "Nenhuma novidade nas bandas do registro.";
                 if (!detected.isEmpty())
-                    msg += "\n\n🎧 " + detected.size() + (detected.size() == 1
+                    msg += "\n\n" + detected.size() + (detected.size() == 1
                             ? " banda nova descoberta" : " bandas novas descobertas")
                             + " (5+ músicas ouvidas). Veja em Descobertas, no Início, e decida se adiciona.";
                 AlertDialog.Builder builder = new AlertDialog.Builder(this,
@@ -2454,7 +2754,7 @@ public class MainActivity extends Activity {
     // ---------- APIs públicas de música (discografia e capas) ----------
     // MusicBrainz + Cover Art Archive primeiro; iTunes como reserva automática;
     // Deezer como última tentativa para imagem da banda. Sem chave/senha.
-    static final String UA = "ZeraDisco/1.9 (Android)";
+    static final String UA = "ZeraDisco/1.10 (Android)";
     static long lastMbCall = 0;
 
     File coversDir() {
@@ -2548,8 +2848,8 @@ public class MainActivity extends Activity {
     }
 
     void chooseAddBand() {
-        String[] options = {"🔍 Buscar banda (discografia e capas automáticas)",
-                "✏️ Cadastrar manualmente"};
+        String[] options = {"Buscar banda (discografia e capas automáticas)",
+                "Cadastrar manualmente"};
         AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("Adicionar banda")
                 .setItems(options, (dlg, which) -> {
@@ -2727,9 +3027,9 @@ public class MainActivity extends Activity {
                         ? " " + marked + (marked == 1
                                 ? " faixa que você já ouviu foi marcada."
                                 : " faixas que você já ouviu foram marcadas.")
-                        : " É só ir marcando o que você ouvir. 🎧";
+                        : " É só ir marcando o que você ouvir.";
                 AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                        .setTitle("✅ " + imported.name + " adicionada!")
+                        .setTitle(imported.name + " adicionada!")
                         .setMessage(imported.albums.size() + " álbuns de estúdio e " + tracks
                                 + " faixas importados, com capas." + extra)
                         .setPositiveButton("Beleza", (dlg, w) -> {
@@ -3031,14 +3331,14 @@ public class MainActivity extends Activity {
             } catch (Exception e) { netError = true; }
             final int upd = updated, miss = missing; final boolean err = netError;
             runOnUiThread(() -> {
-                btn.setEnabled(true); btn.setText("🖼 Atualizar capas");
+                btn.setEnabled(true); btn.setText("Atualizar capas");
                 if (upd > 0) save();
                 String title, msg;
                 if (err && upd == 0) {
                     title = "Sem conexão";
                     msg = "Não consegui falar com as APIs de música. Confira a internet e tente de novo.";
                 } else if (upd == 0 && miss == 0) {
-                    title = "Tudo certo 🖼";
+                    title = "Tudo certo";
                     msg = "Nenhuma capa faltando: todas as bandas e álbuns já têm imagem.";
                 } else {
                     title = "Capas atualizadas";

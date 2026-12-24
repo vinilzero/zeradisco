@@ -36,7 +36,8 @@ sem repetir álbum e sem perder o fio de onde parou.
   **Perfil** (só estatísticas: músicas ouvidas no total pelo ListenBrainz,
   faixas marcadas, gênero/banda/álbum/música mais ouvidos e progresso por
   banda). Sem abas em cima; configurações ficam na engrenagem. Deslize o
-  dedo ou toque no menu para trocar, no visual roxo escuro e dourado.
+  dedo ou toque no menu para trocar, no visual roxo escuro e dourado, com ícones desenhados no próprio app
+  (sem emojis) e medalha de Platina com louros, coroa e faixa.
 - **▶ Play por faixa** — cada música tem botão de play separado que abre a
   busca banda + música no seu serviço (ArchiveTune por padrão; YouTube Music
   ou Spotify em Configurações → Onde ouvir), sem marcar nada.
@@ -108,7 +109,7 @@ Requisitos: **JDK 17** e **Android SDK** com `build-tools 34` e
 
 ```bash
 export ANDROID_SDK_ROOT=/caminho/do/seu/android-sdk
-./build.sh            # gera build/ZeraDisco.apk
+OUT_APK=build/ZeraDisco-v1.10.apk ./build.sh   # APK com a versão no nome
 ```
 
 Assinatura: copie `keystore.properties.example` para `keystore.properties`
@@ -124,8 +125,10 @@ terceiros); o app as busca em uso e guarda em cache local.
 
 ## Instalar
 
-Envie o APK para o celular, toque no arquivo e confirme (permita "instalar
-aplicativos desconhecidos" se o Android pedir). Na primeira abertura, escolha
+Envie o APK para o celular (o arquivo leva a versão no nome, por exemplo
+`ZeraDisco-v1.10.apk`; a compilação pública limpa usa o sufixo `-publico`),
+toque no arquivo e confirme (permita "instalar aplicativos desconhecidos"
+se o Android pedir). Na primeira abertura, escolha
 o registro de exemplo ou comece do zero. Atualizações instalam **por cima**,
 sem desinstalar, preservando os dados.
 
