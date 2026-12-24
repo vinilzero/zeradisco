@@ -11,16 +11,21 @@ sem repetir álbum e sem perder o fio de onde parou.
 
 - **Registro por banda e álbum** — discografia em ordem, faixas marcáveis,
   porcentagem da banda e do álbum, e a "próxima faixa" sempre visível.
-- **🥇 Disco de Ouro** — conquista ao ouvir 100% de um álbum.
-- **💿 Platina** — conquista máxima ao completar 100% da discografia de uma
-  banda, com celebração (troféu dourado, raios e confete) e replay ao tocar
-  numa conquista na aba de troféus.
+- **🥇 Disco de Ouro** — conquista ao ouvir 100% de um álbum, com ícone de
+  disco de vinil dourado.
+- **🏆 Platina** — conquista máxima ao completar 100% da discografia de uma
+  banda, com ícone de taça prateada, celebração (raios e confete) e replay ao
+  tocar numa conquista na aba de troféus.
+- **📤 Compartilhar conquista** — na Sala de Troféus e na celebração, gera uma
+  imagem-card da conquista (capa, nome e data) e compartilha **somente a
+  imagem**, sem link nem texto junto.
 - **Busca automática de banda** — ao adicionar, importa álbuns de estúdio,
   faixas e capas das APIs públicas MusicBrainz/Cover Art Archive, iTunes e
   Deezer (sem chave). Cadastro manual continua disponível.
 - **Sincronização com o ListenBrainz** — informe só o seu nome de usuário; o
   app lê o histórico público de escutas e marca as faixas ouvidas
-  automaticamente (nunca desmarca). Roda ao abrir e a cada 5 minutos com o
+  automaticamente (nunca desmarca — e faixa desmarcada à mão não é remarcada
+  pelo sync). Roda ao abrir e a cada 5 minutos com o
   app aberto (desligável nas configurações, onde também fica o botão manual).
 - **Descobertas** — artista fora do registro com **5 ou mais músicas
   distintas** ouvidas aparece na aba **Descobertas** para você decidir se adiciona
@@ -30,6 +35,9 @@ sem repetir álbum e sem perder o fio de onde parou.
   próximo troféu e prateleira por banda) e **Descobertas**; deslize o dedo
   ou toque na aba para trocar.
 - **Backup** — exportar/importar o registro em JSON.
+- **Confirmações** — remover uma banda e apagar os dados pedem confirmação
+  Sim/Não antes; em Configurações → Sobre você vê a versão e o resumo do
+  registro (bandas, álbuns, faixas e conquistas).
 - **Local e leve** — dados salvos só no aparelho, sem login e sem anúncios.
   Única permissão: `INTERNET` (sincronização e APIs de música).
 
