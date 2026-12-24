@@ -145,6 +145,60 @@ fun isNonStudio(title: String): Boolean {
     return false
 }
 
+/**
+ * Lógica pura do pager de abas (deslize do dedo entre Início/Bandas/
+ * Conquistas/Perfil), separada da View para ser testável sem Android.
+ */
+
+/** Posição fracionária do pager: 0.0 = primeira aba, 1.5 = meio da troca. */
+fun pagerPosition(scrollX: Int, pageWidth: Int): Float =
+    if (pageWidth <= 0) 0f else scrollX.toFloat() / pageWidth
+
+/**
+ * O gesto é um deslize horizontal (troca de aba) e não rolagem vertical?
+ * Exige passar do limiar de toque e dominar o eixo vertical — assim rolar
+ * a página para cima/baixo (e tocar na prateleira) nunca troca de aba.
+ */
+fun pagerIsHorizontalDrag(dx: Float, dy: Float, touchSlop: Float): Boolean =
+    kotlin.math.abs(dx) > touchSlop && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f
+
+/**
+ * Aba de destino ao soltar o dedo: arremesso rápido avança/volta uma aba
+ * na direção do gesto; deslize lento encaixa na aba mais próxima. Um gesto
+ * troca no máximo uma aba a partir de onde começou.
+ * [velocityX] é a velocidade do dedo (negativa = deslizou para a esquerda).
+ */
+fun pagerTargetPage(
+    startPage: Int, scrollX: Int, pageWidth: Int,
+    velocityX: Float, minFlingVelocity: Float, pageCount: Int
+): Int {
+    if (pageCount <= 0) return 0
+    val pos = pagerPosition(scrollX, pageWidth)
+    val target = when {
+        velocityX <= -minFlingVelocity -> kotlin.math.floor(pos).toInt() + 1
+        velocityX >= minFlingVelocity -> kotlin.math.ceil(pos).toInt() - 1
+        else -> kotlin.math.round(pos).toInt()
+    }
+    return target.coerceIn(maxOf(0, startPage - 1), minOf(pageCount - 1, startPage + 1))
+}
+
+/** Quantas capas/foto faltam nesta banda (arquivo ausente conta). */
+fun Band.missingCoverCount(exists: (String?) -> Boolean): Int =
+    (if (exists(image)) 0 else 1) + albums.count { !exists(it.cover) }
+
+/**
+ * Feedback da busca de capas (botão Atualizar capas / pós-importação):
+ * nunca silêncio — ou atualizou, ou não faltava nada, ou oferece tentar
+ * de novo. Devolve o código da ação que a tela deve mostrar.
+ */
+fun coverFeedbackAction(changed: Int, missingAfter: Int, failed: Boolean): String = when {
+    missingAfter > 0 && changed == 0 -> "retry-dialog"
+    changed > 0 && missingAfter == 0 -> "updated-all"
+    changed > 0 -> "updated-partial"
+    failed -> "retry-dialog"
+    else -> "none-missing"
+}
+
 /** Nome de arquivo de compartilhamento seguro (sem separador nem ".."). */
 fun shareFileNameValid(name: String): Boolean =
     name.isNotEmpty() && name.length <= 128 &&

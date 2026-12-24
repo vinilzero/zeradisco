@@ -12,8 +12,14 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.util.Base64
+import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
@@ -414,5 +420,191 @@ class ConfettiView(ctx: Context) : View(ctx) {
             c.drawRect(-s / 2, -s / 4, s / 2, s / 4, p)
             c.restore()
         }
+    }
+}
+
+/**
+ * Pager das abas principais: deslizar o dedo para os lados troca entre
+ * Início/Bandas/Conquistas/Perfil, encaixando numa aba ao soltar.
+ *
+ * - Só assume o gesto quando ele é claramente horizontal
+ *   ([pagerIsHorizontalDrag]): rolagem vertical da página e toques
+ *   (ex.: expandir a prateleira no lugar) continuam com a página.
+ * - Linha horizontal interna que ainda pode rolar na direção do gesto
+ *   (Discos de Ouro recentes) fica com o gesto; na borda dela, o pager
+ *   assume e troca de aba.
+ * - [onPageScrolled] avisa a posição fracionária p/ o menu inferior
+ *   acompanhar; [onPageSelected] avisa a aba encaixada.
+ */
+class TabPagerView(ctx: Context) : HorizontalScrollView(ctx) {
+    var onPageScrolled: ((Float) -> Unit)? = null
+    var onPageSelected: ((Int) -> Unit)? = null
+
+    private val strip = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+    private var pageWidth = 0
+    var currentPage = 0
+        private set
+    private var pageCount = 0
+
+    private val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
+    private val minFling = ViewConfiguration.get(ctx).scaledMinimumFlingVelocity.toFloat()
+    private var downX = 0f
+    private var downY = 0f
+    private var startPage = 0
+    private var dragging = false
+    private var tracker: VelocityTracker? = null
+
+    init {
+        isHorizontalScrollBarEnabled = false
+        isFillViewport = true
+        overScrollMode = OVER_SCROLL_NEVER
+        setBackgroundColor(Palette.BG)
+        addView(strip, LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+    }
+
+    fun setPages(pages: List<View>, initial: Int) {
+        strip.removeAllViews()
+        pageCount = pages.size
+        currentPage = initial.coerceIn(0, maxOf(0, pageCount - 1))
+        for (page in pages) {
+            strip.addView(page, LinearLayout.LayoutParams(
+                if (pageWidth > 0) pageWidth else ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+        }
+        if (pageWidth > 0) scrollTo(currentPage * pageWidth, 0)
+    }
+
+    /** Vai para a aba (menu inferior): desliza animando quando já tem largura. */
+    fun goToPage(page: Int, animate: Boolean) {
+        val target = page.coerceIn(0, maxOf(0, pageCount - 1))
+        currentPage = target
+        if (pageWidth > 0) {
+            if (animate) smoothScrollTo(target * pageWidth, 0)
+            else scrollTo(target * pageWidth, 0)
+        }
+        onPageSelected?.invoke(target)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w > 0 && w != pageWidth) {
+            pageWidth = w
+            for (i in 0 until strip.childCount) {
+                val lp = strip.getChildAt(i).layoutParams
+                lp.width = w; lp.height = ViewGroup.LayoutParams.MATCH_PARENT
+                strip.getChildAt(i).layoutParams = lp
+            }
+            // rotação/redimensionamento: reencaixa na aba atual, sem animar
+            post { scrollTo(currentPage * pageWidth, 0) }
+        }
+    }
+
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        if (pageWidth > 0) onPageScrolled?.invoke(pagerPosition(l, pageWidth))
+    }
+
+    /**
+     * Alguma view sob o toque (fora o próprio pager) ainda rola na
+     * horizontal na direção do gesto? direction: -1 = conteúdo p/ esquerda
+     * (deslize p/ esquerda), 1 = p/ direita, como em canScrollHorizontally.
+     */
+    private fun childCanScrollHorizontally(view: View, x: Float, y: Float, direction: Int): Boolean {
+        if (view !== this && view.canScrollHorizontally(direction)) return true
+        if (view is ViewGroup) {
+            for (i in view.childCount - 1 downTo 0) {
+                val child = view.getChildAt(i)
+                if (child.visibility != VISIBLE) continue
+                val cx = x + view.scrollX - child.left
+                val cy = y + view.scrollY - child.top
+                if (cx >= 0 && cx < child.width && cy >= 0 && cy < child.height &&
+                    childCanScrollHorizontally(child, cx, cy, direction)
+                ) return true
+            }
+        }
+        return false
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = ev.x; downY = ev.y
+                startPage = currentPage
+                dragging = false
+                tracker?.recycle(); tracker = VelocityTracker.obtain()
+                tracker?.addMovement(ev)
+                // não intercepta o toque inicial: clique/rolagem vertical
+                // da página começam normalmente
+                return false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                tracker?.addMovement(ev)
+                val dx = ev.x - downX; val dy = ev.y - downY
+                if (!dragging && pagerIsHorizontalDrag(dx, dy, touchSlop)) {
+                    // deslize p/ esquerda quer conteúdo à direita (direction 1)
+                    val direction = if (dx < 0) 1 else -1
+                    if (childCanScrollHorizontally(this, ev.x, ev.y, direction)) {
+                        // linha interna ainda rola: o gesto é dela; recomeça
+                        // a medição para o pager poder assumir na borda
+                        downX = ev.x; downY = ev.y
+                        return false
+                    }
+                    dragging = true
+                    lastTouchX = ev.x
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
+                return dragging
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!dragging) { tracker?.recycle(); tracker = null }
+                return dragging
+            }
+        }
+        return false
+    }
+
+    private var lastTouchX = 0f
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        tracker?.addMovement(ev)
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = ev.x; downY = ev.y; startPage = currentPage
+                lastTouchX = ev.x
+                if (tracker == null) tracker = VelocityTracker.obtain().also { it.addMovement(ev) }
+                smoothScrollTo(scrollX, 0) // para um encaixe animado em andamento
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                // arrasta seguindo o dedo (o estado interno de arraste do
+                // HorizontalScrollView não é usado: quem intercepta é este
+                // pager, no meio do gesto)
+                val dx = (lastTouchX - ev.x).toInt()
+                lastTouchX = ev.x
+                val maxScroll = maxOf(0, (pageCount - 1) * pageWidth)
+                scrollTo((scrollX + dx).coerceIn(0, maxScroll), 0)
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                // soltar/cancelar: encaixa na aba de destino (sem deixar o
+                // fling livre do HorizontalScrollView passar das abas)
+                val velocity = if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                    tracker?.computeCurrentVelocity(1000)
+                    tracker?.xVelocity ?: 0f
+                } else 0f
+                tracker?.recycle(); tracker = null
+                dragging = false
+                val target = pagerTargetPage(
+                    startPage, scrollX, pageWidth, velocity, minFling, pageCount
+                )
+                goToPage(target, animate = true)
+                return true
+            }
+        }
+        return true
     }
 }

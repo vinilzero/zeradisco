@@ -248,6 +248,54 @@ fun main(args: Array<String>) {
         byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte()) + ByteArray(16)
     ))
 
+    // ---- pager de abas (deslize do dedo) ----
+    // largura de página 1000px, 4 abas, arremesso mínimo 400px/s
+    check("pager posição meio", pagerPosition(1500, 1000) == 1.5f)
+    check("pager posição sem largura", pagerPosition(500, 0) == 0f)
+    check("gesto horizontal domina", pagerIsHorizontalDrag(-80f, 20f, 24f))
+    check("rolagem vertical não troca aba", !pagerIsHorizontalDrag(-30f, 90f, 24f))
+    check("toque curto não é deslize", !pagerIsHorizontalDrag(-10f, 2f, 24f))
+    check("diagonal íngreme não troca", !pagerIsHorizontalDrag(-60f, 50f, 24f))
+    // deslize lento: encaixa na aba mais próxima
+    check("lento passa da metade avança", pagerTargetPage(0, 620, 1000, 0f, 400f, 4) == 1)
+    check("lento antes da metade volta", pagerTargetPage(1, 380, 1000, 0f, 400f, 4) == 0)
+    check("lento quase parado fica", pagerTargetPage(2, 2050, 1000, 0f, 400f, 4) == 2)
+    // arremesso: avança/volta mesmo com pouco arrasto
+    check("arremesso esquerda avança", pagerTargetPage(0, 120, 1000, -900f, 400f, 4) == 1)
+    check("arremesso direita volta", pagerTargetPage(2, 1880, 1000, 900f, 400f, 4) == 1)
+    // um gesto troca no máximo uma aba e respeita as pontas
+    check("gesto não pula duas abas", pagerTargetPage(0, 2600, 1000, -2000f, 400f, 4) == 1)
+    check("primeira aba não volta", pagerTargetPage(0, 0, 1000, 900f, 400f, 4) == 0)
+    check("última aba não avança", pagerTargetPage(3, 3000, 1000, -900f, 400f, 4) == 3)
+    check("menu pode ir longe (posição)", pagerPosition(3000, 1000) == 3f)
+
+    // ---- backup do Muse: coverBlobKey/imageBlobKey sem os arquivos ----
+    val museBackup = JSONObject(
+        """{"started":true,"bands":[{"name":"Angra","imageBlobKey":"band/angra",
+        "albums":[{"title":"Fireworks","year":1998,"coverBlobKey":"cover/fireworks",
+        "tracks":[{"title":"Paradise","heard":true}]}]}]}"""
+    )
+    val sMuse = Store(Context()); sMuse.apply(museBackup)
+    check("backup Muse entra sem capa/foto", sMuse.bands.size == 1 &&
+        sMuse.bands[0].image == null && sMuse.bands[0].albums[0].cover == null &&
+        sMuse.bands[0].albums[0].tracks[0].heard)
+    check("faltam capa+foto p/ buscar", sMuse.bands[0].missingCoverCount { false } == 2)
+    check("com arquivos não falta nada", sMuse.bands[0].missingCoverCount { true } == 0)
+    val sBlobPath = Store(Context())
+    sBlobPath.apply(JSONObject(
+        """{"bands":[{"name":"X","image":"pasta/foto.jpg","albums":[
+        {"title":"A","cover":"../capa.jpg","tracks":[]}]}]}"""
+    ))
+    check("caminho no lugar de capa vira faltante",
+        sBlobPath.bands[0].image == null && sBlobPath.bands[0].albums[0].cover == null)
+
+    // ---- feedback do botão Atualizar capas (nunca silêncio) ----
+    check("capas: atualizou tudo", coverFeedbackAction(28, 0, false) == "updated-all")
+    check("capas: atualizou parte", coverFeedbackAction(10, 3, false) == "updated-partial")
+    check("capas: nada faltando", coverFeedbackAction(0, 0, false) == "none-missing")
+    check("capas: não achou oferece retry", coverFeedbackAction(0, 5, false) == "retry-dialog")
+    check("capas: fonte falhou oferece retry", coverFeedbackAction(0, 5, true) == "retry-dialog")
+
     println("== $passed passaram, $failed falharam ==")
     if (failed > 0) kotlin.system.exitProcess(1)
 }

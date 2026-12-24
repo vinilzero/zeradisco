@@ -423,9 +423,153 @@ object Import {
         return band
     }
 
+
+    /**
+     * Busca SÓ as capas/foto que faltam (ex.: backup importado do Muse traz
+     * coverBlobKey/imageBlobKey sem os arquivos). Fontes: iTunes (capas dos
+     * álbuns, homônimo resolvido pelo cruzamento de títulos registrados),
+     * Deezer (foto da banda e capas que o iTunes não tem) e MusicBrainz/
+     * Cover Art Archive como último recurso. Não mexe em faixas/marcações.
+     * Devolve quantas imagens entraram; lança se NENHUMA fonte respondeu.
+     */
+    fun fetchMissingCovers(ctx: Context, store: Store, band: Band): Int {
+        var changed = 0
+        var sourceOk = false
+        val idSuffix = if (band.itunesId > 0) "-${band.itunesId}" else ""
+        fun assignAlbumCover(album: Album, url: String) {
+            if (url.isEmpty() || Net.coverExists(ctx, album.cover)) return
+            val file = Net.downloadImage(
+                ctx, url, "${slug(band.name)}$idSuffix" + "__${slug(album.title)}.jpg"
+            ) ?: return
+            synchronized(store.lock) { album.cover = file }
+            changed++
+        }
+        // 1) iTunes: capas dos álbuns
+        try {
+            val candidates: List<AlbInfo> = if (band.itunesId > 0) {
+                itunesAlbumCandidates(band.itunesId, band.name)
+            } else {
+                val exact = searchItunes(band.name)
+                    .filter { normKey(it.name) == normKey(band.name) }
+                sourceOk = true
+                when {
+                    exact.size == 1 -> {
+                        synchronized(store.lock) { band.itunesId = exact[0].itunesId }
+                        itunesAlbumCandidates(exact[0].itunesId, band.name)
+                    }
+                    exact.isEmpty() -> emptyList()
+                    else -> {
+                        // homônimos: vence quem tem mais álbuns em comum com
+                        // o registro, e só se vencer sozinho
+                        val registered = band.albums.map { normKey(it.title) }.toSet()
+                        val scored = exact.map { hit ->
+                            val cands = try {
+                                itunesAlbumCandidates(hit.itunesId, band.name)
+                            } catch (e: Exception) { emptyList() }
+                            hit to cands
+                        }.map { (hit, cands) ->
+                            Triple(hit, cands, cands.count { normKey(it.title) in registered })
+                        }.sortedByDescending { it.third }
+                        val best = scored.firstOrNull()
+                        if (best != null && best.third > 0 &&
+                            (scored.size == 1 || best.third > scored[1].third)
+                        ) {
+                            synchronized(store.lock) { band.itunesId = best.first.itunesId }
+                            best.second
+                        } else emptyList()
+                    }
+                }
+            }
+            sourceOk = true
+            for (album in band.albums.toList()) {
+                if (Net.coverExists(ctx, album.cover)) continue
+                val match = candidates.firstOrNull {
+                    normKey(it.title) == normKey(album.title) &&
+                        (it.year == 0 || album.year == 0 ||
+                            kotlin.math.abs(it.year - album.year) <= 2)
+                } ?: candidates.firstOrNull { normKey(it.title) == normKey(album.title) }
+                if (match != null) assignAlbumCover(album, match.coverUrl)
+            }
+        } catch (e: Exception) { /* tenta as outras fontes */ }
+        // 2) Deezer: foto da banda
+        if (!Net.coverExists(ctx, band.image)) {
+            try {
+                val dz = searchDeezer(band.name)
+                    .firstOrNull { normKey(it.name) == normKey(band.name) && it.imageUrl.isNotEmpty() }
+                sourceOk = true
+                if (dz != null) {
+                    val file = Net.downloadImage(
+                        ctx, dz.imageUrl, "band__${slug(band.name)}$idSuffix.jpg"
+                    )
+                    if (file != null) {
+                        synchronized(store.lock) { band.image = file }
+                        changed++
+                    }
+                }
+            } catch (e: Exception) { /* segue */ }
+        }
+        // 3) Deezer: capas que ainda faltam
+        for (album in band.albums.toList()) {
+            if (Net.coverExists(ctx, album.cover)) continue
+            try {
+                val q = Net.enc("${band.name} ${album.title}")
+                val arr = JSONObject(
+                    Net.httpGet("https://api.deezer.com/search/album?q=$q&limit=10")
+                ).optJSONArray("data")
+                sourceOk = true
+                if (arr != null) for (i in 0 until arr.length()) {
+                    val a = arr.getJSONObject(i)
+                    val artist = a.optJSONObject("artist")?.optString("name", "") ?: ""
+                    if (normKey(artist) == normKey(band.name) &&
+                        normKey(cleanAlbumTitle(a.optString("title", ""))) == normKey(album.title)
+                    ) {
+                        assignAlbumCover(
+                            album,
+                            a.optString("cover_xl", "").ifEmpty { a.optString("cover_big", "") }
+                        )
+                        break
+                    }
+                }
+            } catch (e: Exception) { /* segue */ }
+        }
+        // 4) MusicBrainz + Cover Art Archive: último recurso
+        for (album in band.albums.toList()) {
+            if (Net.coverExists(ctx, album.cover)) continue
+            try {
+                val query = Net.enc("artist:\"${band.name}\" AND releasegroup:\"${album.title}\"")
+                val arr = JSONObject(
+                    Net.httpGet(
+                        "https://musicbrainz.org/ws/2/release-group/?query=$query&fmt=json&limit=5",
+                        true
+                    )
+                ).optJSONArray("release-groups")
+                sourceOk = true
+                if (arr != null) for (i in 0 until arr.length()) {
+                    val g = arr.getJSONObject(i)
+                    if (normKey(cleanAlbumTitle(g.optString("title", ""))) != normKey(album.title))
+                        continue
+                    val credit = g.optJSONArray("artist-credit")
+                    val artistOk = credit == null || (0 until credit.length()).any { j ->
+                        normKey(credit.getJSONObject(j).optJSONObject("artist")
+                            ?.optString("name", "") ?: "") == normKey(band.name)
+                    }
+                    if (!artistOk) continue
+                    assignAlbumCover(
+                        album,
+                        "https://coverartarchive.org/release-group/${g.optString("id")}/front-500"
+                    )
+                    if (Net.coverExists(ctx, album.cover)) break
+                }
+            } catch (e: Exception) { /* segue */ }
+        }
+        if (!sourceOk && changed == 0)
+            throw Exception("nenhuma fonte de capas respondeu (conexão?)")
+        return changed
+    }
+
     // ---------- completude automática ----------
 
-    class AutoResult(val changed: Int, val attempted: Int, val succeeded: Int)
+    class AutoResult(val changed: Int, val attempted: Int, val succeeded: Int, val missingAfter: Int = 0)
 
     private val autoRunning = AtomicBoolean(false)
 
@@ -436,18 +580,29 @@ object Import {
      * despejar tudo quebraria a Platina). Item removido à mão não volta.
      * Marcações nunca são apagadas. Uma execução por vez.
      */
-    fun autoComplete(ctx: Context, store: Store, force: Boolean): AutoResult {
+    fun autoComplete(ctx: Context, store: Store, force: Boolean, progress: (String) -> Unit = {}): AutoResult {
         if (!autoRunning.compareAndSet(false, true)) return AutoResult(0, 0, 0)
         try {
             var changed = 0
             var attempted = 0
             var succeeded = 0
-            for (band in store.bands.toList()) {
+            val bandsSnapshot = store.bands.toList()
+            for ((bandIdx, band) in bandsSnapshot.withIndex()) {
                 val partial = band.albums.isEmpty() || band.albums.any { it.tracks.isEmpty() }
                 val missingCover = band.albums.any { !Net.coverExists(ctx, it.cover) } ||
                     !Net.coverExists(ctx, band.image)
                 if (!partial && !missingCover && !force) continue
                 attempted++
+                progress("Buscando capas e fotos de ${band.name}… (${bandIdx + 1}/${bandsSnapshot.size})")
+                if (!partial && missingCover) {
+                    // só faltam capas/foto (ex.: backup do Muse sem os
+                    // arquivos): busca leve nas fontes, sem reimportar tudo
+                    try {
+                        changed += fetchMissingCovers(ctx, store, band)
+                        succeeded++
+                    } catch (e: Exception) { /* avisa quem chamou */ }
+                    continue
+                }
                 try {
                     val hit = resolveHit(band) ?: continue
                     val fresh = importBand(ctx, hit, {})
@@ -485,7 +640,10 @@ object Import {
                     succeeded++
                 } catch (e: Exception) { /* tenta de novo depois; não marca como feito */ }
             }
-            return AutoResult(changed, attempted, succeeded)
+            val missingAfter = store.bands.sumOf {
+                it.missingCoverCount { f -> Net.coverExists(ctx, f) }
+            }
+            return AutoResult(changed, attempted, succeeded, missingAfter)
         } finally {
             autoRunning.set(false)
         }

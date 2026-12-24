@@ -98,5 +98,5 @@ MIT — veja [LICENSE](LICENSE). Contribuições são bem-vindas: veja
 
 ## Testes
 
-`./tests/run.sh` roda a suíte (65 verificações) sem rede: fixtures e
+`./tests/run.sh` roda a suíte (89 verificações) sem rede: fixtures e
 stubs ficam no repositório em `tests/`.

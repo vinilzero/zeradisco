@@ -43,7 +43,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * ZeraDisco 2.1.0 — reescrito do zero em Kotlin.
+ * ZeraDisco 2.1.1 — reescrito do zero em Kotlin.
  * Registro nasce vazio: o usuário adiciona/seleciona os artistas manualmente.
  * Menu inferior fixo: Início | Bandas | Conquistas | Perfil.
  * Topo: só logo/nome + engrenagem. Descobertas é seção do Início.
@@ -66,6 +66,10 @@ class MainActivity : Activity() {
     private var celebrating = false
     private val celebrationQueue = ArrayDeque<Pair<Band, Album?>>()
     @Volatile private var importCancelled = false
+    private var pager: TabPagerView? = null
+    private var menuBar: FrameLayout? = null
+    private var menuIndicator: View? = null
+    private val menuCells = mutableListOf<Pair<IconView, TextView>>()
     private val settingsDrafts = HashMap<String, String>()
     private var settingsDraftDirty = false
 
@@ -89,7 +93,7 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        const val VERSION = "2.1.0"
+        const val VERSION = "2.1.1"
         const val REQ_EXPORT = 41
         const val REQ_IMPORT = 42
     }
@@ -108,8 +112,8 @@ class MainActivity : Activity() {
 
     /** Auto-sync + completude + ciclo de 5 min (também após importar backup). */
     private var backgroundStarted = false
-    private fun startBackground() {
-        autoCompleteAsync(force = false)
+    private fun startBackground(autoComplete: Boolean = true) {
+        if (autoComplete) autoCompleteAsync(force = false)
         if (store.autoSync && store.syncConfigured()) syncNow(silent = true)
         if (!backgroundStarted) {
             backgroundStarted = true
@@ -152,13 +156,13 @@ class MainActivity : Activity() {
             screen == 2 && curBand in store.bands.indices &&
                 curAlbum in store.bands[curBand].albums.indices -> showTracks(curBand, curAlbum)
             screen == 4 -> showSettings()
-            else -> showMain(mainTab)
+            else -> showMain(mainTab, rebuild = true)
         }
         backNav = false
     }
 
     private fun goBack() {
-        if (navStack.isEmpty()) { showMain(0); return }
+        if (navStack.isEmpty()) { showMain(0, rebuild = true); return }
         val prev = navStack.removeAt(navStack.lastIndex)
         backNav = true
         when {
@@ -166,7 +170,7 @@ class MainActivity : Activity() {
             prev[0] == 2 && prev[1] in store.bands.indices &&
                 prev[2] in store.bands[prev[1]].albums.indices -> showTracks(prev[1], prev[2])
             prev[0] == 4 -> showSettings()
-            else -> showMain(mainTab)
+            else -> showMain(mainTab, rebuild = true)
         }
         backNav = false
     }
@@ -300,8 +304,9 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         addView(IconView(this@MainActivity, "gear", Palette.MUTED).apply {
+            // alvo de toque de 48dp, desenho de 20dp (proporcional ao logo)
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
-            setPadding(dp(11), dp(11), dp(11), dp(11))
+            setPadding(dp(14), dp(14), dp(14), dp(14))
             contentDescription = "Configurações"
             foreground = ripple()
             setOnClickListener { showSettings() }
@@ -313,12 +318,22 @@ class MainActivity : Activity() {
             setBackgroundColor(Palette.BG)
             setPadding(dp(14), dp(6), dp(14), dp(14))
         }
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+        val bar = FrameLayout(this).apply {
             background = roundedBg(Palette.CARD, 26, Palette.BORDER)
             setPadding(dp(8), dp(8), dp(8), dp(8))
             elevation = dp(8).toFloat()
         }
+        menuBar = bar
+        // indicador (pílula) atrás dos itens: desliza junto com o pager
+        val indicator = View(this).apply {
+            background = roundedBg(Color.parseColor("#2A1A05"), 20)
+            visibility = if (screen == 0) View.VISIBLE else View.INVISIBLE
+            layoutParams = FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        menuIndicator = indicator
+        bar.addView(indicator)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        menuCells.clear()
         val items = listOf(
             Triple("home", "Início", 0), Triple("disc", "Bandas", 1),
             Triple("trophy", "Conquistas", 2), Triple("person", "Perfil", 3)
@@ -326,10 +341,10 @@ class MainActivity : Activity() {
         for ((icon, label, idx) in items) {
             val selected = screen == 0 && mainTab == idx
             val cell = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 setPadding(0, dp(6), 0, dp(6))
-                if (selected) background = roundedBg(Color.parseColor("#2A1A05"), 20)
                 contentDescription = label
                 foreground = ripple()
                 setOnClickListener {
@@ -337,17 +352,59 @@ class MainActivity : Activity() {
                     showMain(idx)
                 }
             }
-            cell.addView(IconView(this, icon, if (selected) Palette.GOLD else Palette.MUTED).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
-            })
-            cell.addView(text(label, 11, if (selected) Palette.GOLD else Palette.MUTED, selected))
-            bar.addView(cell)
+            val iconView = IconView(this, icon, if (selected) Palette.GOLD else Palette.MUTED).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                }
+            }
+            val labelView = text(label, 11, if (selected) Palette.GOLD else Palette.MUTED, selected).apply {
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { gravity = Gravity.CENTER_HORIZONTAL }
+            }
+            cell.addView(iconView)
+            cell.addView(labelView)
+            menuCells.add(iconView to labelView)
+            row.addView(cell)
+        }
+        bar.addView(row, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        // posição inicial do indicador assim que a barra tem largura
+        bar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateMenuIndicator(mainTab.toFloat())
         }
         outer.addView(bar)
         return outer
     }
 
-    private fun setPage(content: View) {
+    /** Menu acompanha o pager: pílula desliza e o item mais próximo acende. */
+    private fun updateMenuIndicator(position: Float) {
+        val bar = menuBar ?: return
+        val indicator = menuIndicator ?: return
+        if (bar.width == 0 || menuCells.isEmpty()) return
+        val cellWidth = (bar.width - bar.paddingLeft - bar.paddingRight) / menuCells.size
+        if (cellWidth <= 0) return
+        val lp = indicator.layoutParams
+        if (lp.width != cellWidth) {
+            lp.width = cellWidth
+            indicator.layoutParams = lp
+        }
+        indicator.translationX = position.coerceIn(0f, (menuCells.size - 1).toFloat()) * cellWidth
+        val selected = kotlin.math.round(position).toInt().coerceIn(0, menuCells.size - 1)
+        menuCells.forEachIndexed { idx, (iconView, labelView) ->
+            val on = screen == 0 && idx == selected
+            iconView.color = if (on) Palette.GOLD else Palette.MUTED
+            iconView.invalidate()
+            labelView.setTextColor(if (on) Palette.GOLD else Palette.MUTED)
+            labelView.typeface = if (on) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        }
+    }
+
+    private fun setPage(content: View, mainPager: TabPagerView? = null) {
+        pager = mainPager
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Palette.BG)
@@ -358,6 +415,15 @@ class MainActivity : Activity() {
         ))
         root.addView(bottomMenu())
         setContentView(root)
+        if (mainPager != null) {
+            mainPager.onPageScrolled = { position -> updateMenuIndicator(position) }
+            mainPager.onPageSelected = { page ->
+                mainTab = page
+                updateMenuIndicator(page.toFloat())
+                // Perfil busca estatísticas ao ENTRAR na aba (deslize ou menu)
+                if (page == 3) fetchStatsAsync(force = false)
+            }
+        }
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
@@ -374,6 +440,7 @@ class MainActivity : Activity() {
 
     private fun showWelcome() {
         screen = -1
+        pager = null
         val root = rootLayout()
         root.gravity = Gravity.CENTER
         root.addView(LogoView(this).apply {
@@ -407,19 +474,35 @@ class MainActivity : Activity() {
 
     // ---------- abas principais ----------
 
-    private fun showMain(tab: Int) {
-        enterScreen(0, -1, -1)
-        mainTab = tab
-        val page = when (tab) {
-            1 -> buildBandsPage()
-            2 -> buildTrophiesPage()
-            3 -> buildProfilePage()
-            else -> buildHomePage()
+    /**
+     * Abas principais num pager: deslizar o dedo troca de aba e tocar no
+     * menu inferior desliza animando até ela. [rebuild] força reconstruir
+     * as páginas (dados novos: sync, refresh, voltar de outra tela);
+     * sem ele, já estando nas abas, só desliza até a aba pedida.
+     */
+    private fun showMain(tab: Int, rebuild: Boolean = false) {
+        val target = tab.coerceIn(0, 3)
+        val existing = pager
+        if (!rebuild && screen == 0 && existing != null && existing.isAttachedToWindow) {
+            enterScreen(0, -1, -1)
+            mainTab = target
+            existing.goToPage(target, animate = true)
+            return
         }
-        setPage(scrollPage("main$tab", page))
+        enterScreen(0, -1, -1)
+        mainTab = target
+        val pages = listOf(
+            scrollPage("main0", buildHomePage()),
+            scrollPage("main1", buildBandsPage()),
+            scrollPage("main2", buildTrophiesPage()),
+            scrollPage("main3", buildProfilePage())
+        )
+        val newPager = TabPagerView(this)
+        newPager.setPages(pages, target)
+        setPage(newPager, newPager)
         // Perfil busca estatísticas ao ENTRAR na aba (não ao reconstruir a
         // página — reconstruir disparava busca de novo em loop)
-        if (tab == 3) fetchStatsAsync(force = false)
+        if (target == 3) fetchStatsAsync(force = false)
     }
 
     private fun saveOrWarn(): Boolean {
@@ -1783,15 +1866,85 @@ class MainActivity : Activity() {
     }
 
     private var autoCompleteRunning = false
+    private var pendingCoverManual = false
+    private var pendingCoverAfterImport = false
+    private var coverProgressDialog: AlertDialog? = null
+    private var coverProgressText: TextView? = null
 
-    private fun autoCompleteAsync(force: Boolean) {
-        if (store.bands.isEmpty() || autoCompleteRunning) return
-        if (!force && System.currentTimeMillis() - store.lastAutoCompleteTs < 6L * 60 * 60 * 1000)
+    private fun missingCoverTotal(): Int =
+        store.bands.sumOf { it.missingCoverCount { f -> Net.coverExists(this, f) } }
+
+    private fun showCoverProgress(message: String) {
+        val existing = coverProgressDialog
+        if (existing != null && existing.isShowing) {
+            coverProgressText?.text = message
             return
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(22), dp(18), dp(22), dp(18))
+        }
+        row.addView(ProgressBar(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+                rightMargin = dp(14)
+            }
+        })
+        coverProgressText = text(message, 15, Palette.TEXT).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        row.addView(coverProgressText)
+        coverProgressDialog = AlertDialog.Builder(this)
+            .setTitle("Atualizar capas")
+            .setView(row)
+            .setCancelable(true)
+            .show()
+    }
+
+    private fun hideCoverProgress() {
+        coverProgressDialog?.dismiss()
+        coverProgressDialog = null
+        coverProgressText = null
+    }
+
+    /**
+     * Completude automática (capas/fotos/discografia). Faltando capa, a
+     * trava de 6h não segura a busca — backup importado sem os arquivos
+     * (coverBlobKey/imageBlobKey do Muse) ganha as capas ao importar e,
+     * se falhar, de novo ao abrir.
+     *
+     * Botão manual ([force]) NUNCA fica em silêncio: mostra progresso na
+     * hora, avisa se já há uma busca rodando (e reporta no fim dela) e
+     * termina com quantas capas entraram / nenhuma faltando / erro com
+     * opção de tentar de novo.
+     */
+    private fun autoCompleteAsync(force: Boolean, afterImport: Boolean = false) {
+        val manual = force
+        if (store.bands.isEmpty()) {
+            if (manual) toast("Nenhuma banda ainda: adicione um artista primeiro.")
+            return
+        }
+        if (autoCompleteRunning) {
+            if (manual) {
+                pendingCoverManual = true
+                if (afterImport) pendingCoverAfterImport = true
+                showCoverProgress("Já estou buscando capas e fotos…")
+            } else if (afterImport) {
+                pendingCoverManual = true
+                pendingCoverAfterImport = true
+            }
+            return
+        }
+        if (!force && missingCoverTotal() == 0 &&
+            System.currentTimeMillis() - store.lastAutoCompleteTs < 6L * 60 * 60 * 1000
+        ) return
         autoCompleteRunning = true
+        if (manual) showCoverProgress("Buscando capas e fotos…")
         Thread {
-            val result = try { Import.autoComplete(this, store, force) }
-            catch (e: Exception) { Import.AutoResult(0, 1, 0) }
+            val result = try {
+                Import.autoComplete(this, store, force) { message ->
+                    if (manual) runOnUiThread { showCoverProgress(message) }
+                }
+            } catch (e: Exception) { Import.AutoResult(0, 1, 0, missingCoverTotal()) }
             // só marca "tentou" quando conseguiu: falha não bloqueia por 6h
             if (result.attempted == 0 || result.succeeded > 0) {
                 store.lastAutoCompleteTs = System.currentTimeMillis()
@@ -1799,17 +1952,53 @@ class MainActivity : Activity() {
             if (result.changed > 0) store.save()
             autoCompleteRunning = false
             runOnUiThread {
-                if (force) toast(
-                    when {
-                        result.changed > 0 -> "Capas/discografia atualizadas."
-                        result.attempted > 0 && result.succeeded == 0 ->
-                            "Não consegui atualizar agora (conexão?). Tente de novo."
-                        else -> "Nada para atualizar agora."
-                    }
-                )
+                hideCoverProgress()
+                // tela atualiza com as capas/fotos que chegaram (inclusive
+                // o centro da medalha Platina, que usa a foto da banda)
                 if (result.changed > 0 && !celebrating &&
                     !(screen == 4 && settingsDraftDirty)
                 ) refreshCurrent()
+                val reportManual = manual || pendingCoverManual
+                val reportAfterImport = afterImport || pendingCoverAfterImport
+                val hadPending = pendingCoverManual || pendingCoverAfterImport
+                pendingCoverManual = false
+                pendingCoverAfterImport = false
+                // clique durante uma busca de fundo que não resolveu:
+                // roda de novo forçado, com o feedback pedido
+                if (hadPending && !manual && result.missingAfter > 0 && result.changed == 0) {
+                    autoCompleteAsync(force = true, afterImport = reportAfterImport)
+                    return@runOnUiThread
+                }
+                if (reportManual || reportAfterImport) {
+                    val failed = result.attempted > 0 && result.succeeded == 0
+                    when (coverFeedbackAction(result.changed, result.missingAfter, failed)) {
+                        "retry-dialog" -> AlertDialog.Builder(this)
+                            .setTitle("Capas não encontradas")
+                            .setMessage(
+                                "Ainda faltam ${result.missingAfter} capa(s)/foto(s). " +
+                                    if (failed)
+                                        "Nenhuma fonte respondeu — verifique a conexão " +
+                                            "e tente de novo agora, ou depois em " +
+                                            "Configurações → Atualizar capas."
+                                    else
+                                        "Não encontrei nas fontes agora. Tente de novo " +
+                                            "em alguns minutos, ou depois em " +
+                                            "Configurações → Atualizar capas."
+                            )
+                            .setPositiveButton("Tentar de novo") { _, _ ->
+                                autoCompleteAsync(force = true, afterImport = reportAfterImport)
+                            }
+                            .setNegativeButton("Depois", null)
+                            .show()
+                        "updated-all" ->
+                            toast("${result.changed} capa(s)/foto(s) atualizada(s).")
+                        "updated-partial" -> toast(
+                            "${result.changed} capa(s)/foto(s) atualizada(s); " +
+                                "ainda faltam ${result.missingAfter}."
+                        )
+                        else -> toast("Nenhuma capa faltando: está tudo atualizado.")
+                    }
+                }
             }
         }.start()
     }
@@ -2124,7 +2313,13 @@ class MainActivity : Activity() {
                                         if (screen < 0) {
                                             navStack.clear(); showMain(0)
                                         } else refreshCurrent()
-                                        startBackground()
+                                        startBackground(autoComplete = false)
+                                        // backup pode vir sem os arquivos de
+                                        // capa/foto: busca agora, com aviso
+                                        if (missingCoverTotal() > 0) {
+                                            toast("Buscando capas e fotos…")
+                                            autoCompleteAsync(force = true, afterImport = true)
+                                        }
                                     }
                                 }.start()
                             }
