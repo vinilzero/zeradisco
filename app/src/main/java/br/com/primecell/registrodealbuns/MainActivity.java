@@ -120,6 +120,10 @@ public class MainActivity extends Activity {
     final Set<String> removedItems = Collections.newSetFromMap(new ConcurrentHashMap<>()); // álbuns removidos à mão não voltam sozinhos
     long lastAutoCompleteTs = 0;
     final Set<String> expandedShelfBands = new HashSet<>(); // prateleira Conquistas: bandas ampliadas
+    // Posição de rolagem por tela: cada reconstrução cria um ScrollView novo
+    // (que nasce no topo); sem guardar/restaurar, ampliar uma banda, abrir
+    // álbuns/faixas ou voltar jogava a página para o começo.
+    final Map<String,Integer> savedScroll = new HashMap<>();
     String statsJson = ""; // cache das estatísticas do ListenBrainz (Perfil)
     boolean statsLoading = false;
     boolean autoSync = true; boolean syncing = false; int mainTab = 0;
@@ -479,10 +483,23 @@ public class MainActivity extends Activity {
         return root;
     }
 
-    ScrollView scroll(View content) {
+    ScrollView scroll(View content, String key) {
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(BG);
         sv.addView(content);
+        // Guarda a posição enquanto rola e restaura ao reconstruir a tela
+        // (ampliar/recolher, abrir banda/álbum, voltar um nível, refresh).
+        sv.setOnScrollChangeListener((v, x, y, ox, oy) -> savedScroll.put(key, y));
+        int y = savedScroll.getOrDefault(key, 0);
+        if (y > 0) {
+            sv.getViewTreeObserver().addOnGlobalLayoutListener(
+                new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+                    @Override public void onGlobalLayout() {
+                        sv.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                        sv.scrollTo(0, y);
+                    }
+                });
+        }
         return sv;
     }
 
@@ -873,7 +890,7 @@ public class MainActivity extends Activity {
                 13, MUTED, false);
         note.setGravity(Gravity.CENTER); note.setPadding(dp(8), dp(16), dp(8), 0);
         root.addView(note);
-        setContentView(scroll(root));
+        setContentView(scroll(root, "welcome"));
     }
 
     // ---------- logo vinil + troféu ----------
@@ -1043,10 +1060,10 @@ public class MainActivity extends Activity {
         String[] labels={"Início","Bandas","Conquistas","Perfil"};
         String[] icons={"home","music","trophy","person"};
         List<View> pages=new ArrayList<>();
-        pages.add(scroll(buildHomePage()));
-        pages.add(scroll(buildBandsPage()));
-        pages.add(scroll(buildTrophiesPage()));
-        pages.add(scroll(buildProfilePage()));
+        pages.add(scroll(buildHomePage(), "main:0"));
+        pages.add(scroll(buildBandsPage(), "main:1"));
+        pages.add(scroll(buildTrophiesPage(), "main:2"));
+        pages.add(scroll(buildProfilePage(), "main:3"));
         pager=new PagerView(pages,tab);
         root.addView(pager,new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,0,1));
@@ -2010,7 +2027,7 @@ public class MainActivity extends Activity {
         Button back = button("← Voltar", CARD2, TEXT);
         back.setOnClickListener(v -> goBack());
         root.addView(back);
-        setContentView(scroll(root));
+        setContentView(scroll(root, "albums:" + normKey(b.name)));
     }
 
     void showTracks(int bandIdx, int albumIdx) {
@@ -2087,7 +2104,7 @@ public class MainActivity extends Activity {
         Button back = button("← Voltar", CARD2, TEXT);
         back.setOnClickListener(v -> goBack());
         root.addView(back);
-        setContentView(scroll(root));
+        setContentView(scroll(root, "tracks:" + normKey(b.name) + ":" + normKey(a.title)));
     }
 
     /** Pontua um candidato pela sobreposição das faixas ouvidas com a discografia dele. */
@@ -3044,7 +3061,7 @@ public class MainActivity extends Activity {
             if (bandEarned(b)) abPlat++;
             for (Album a : b.albums) if (albumEarned(a)) abGold++;
         }
-        TextView abTxt = text("ZeraDisco — versão 1.13\n"
+        TextView abTxt = text("ZeraDisco — versão 1.14\n"
                 + "Seu registro: " + bands.size() + (bands.size() == 1 ? " banda" : " bandas")
                 + " • " + abAlbums + " álbuns • " + abHeard + " de " + abTracks + " faixas ouvidas\n"
                 + "Conquistas: " + abGold + (abGold == 1 ? " Disco de Ouro" : " Discos de Ouro")
@@ -3067,7 +3084,7 @@ public class MainActivity extends Activity {
         Button back = button("← Voltar", CARD2, TEXT);
         back.setOnClickListener(v -> goBack());
         root.addView(back);
-        setContentView(scroll(root));
+        setContentView(scroll(root, "settings"));
     }
 
     void confirmWipe() {
@@ -3208,7 +3225,7 @@ public class MainActivity extends Activity {
                             + (maxTs > 0 ? "&max_ts=" + maxTs : "");
                     HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
                     conn.setConnectTimeout(15000); conn.setReadTimeout(20000);
-                    conn.setRequestProperty("User-Agent", "ZeraDisco/1.13 (Android)");
+                    conn.setRequestProperty("User-Agent", "ZeraDisco/1.14 (Android)");
                     int code = conn.getResponseCode();
                     if (code == 404) { error = "Usuário \"" + user + "\" não encontrado no ListenBrainz. Confira o nome."; break; }
                     if (code != 200) { error = "O ListenBrainz respondeu com erro (" + code + "). Tente de novo mais tarde."; break; }
@@ -3379,7 +3396,7 @@ public class MainActivity extends Activity {
     // ---------- APIs públicas de música (discografia e capas) ----------
     // MusicBrainz + Cover Art Archive primeiro; iTunes como reserva automática;
     // Deezer como última tentativa para imagem da banda. Sem chave/senha.
-    static final String UA = "ZeraDisco/1.13 (Android)";
+    static final String UA = "ZeraDisco/1.14 (Android)";
     static long lastMbCall = 0;
 
     File coversDir() {
