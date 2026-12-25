@@ -196,18 +196,38 @@ object Sync {
             val bandsByKey = HashMap<String, MutableList<Band>>()
             for (b in store.bands) bandsByKey.getOrPut(normKey(b.name)) { mutableListOf() }.add(b)
 
+            // Índices uma vez por sincronização: antes, cada escuta
+            // varria todos os álbuns/faixas recalculando trackKey com
+            // regex (milhares de escutas × milhares de faixas = delay).
+            class BandIndex(val band: Band) {
+                val byAlbum = HashMap<String, MutableList<Track>>()
+                val byTrack = HashMap<String, MutableList<Track>>()
+                init {
+                    // só estúdio + EP oficial: especial não marca nem conta
+                    for (album in band.studioAlbums) {
+                        val ak = albumIdentityKey(album.title)
+                        for (t in album.tracks) {
+                            byAlbum.getOrPut(ak) { mutableListOf() }.add(t)
+                            byTrack.getOrPut(trackKey(t.title)) { mutableListOf() }.add(t)
+                        }
+                    }
+                }
+            }
+            val indexesByKey = HashMap<String, MutableList<BandIndex>>()
+            for ((k, bands) in bandsByKey)
+                indexesByKey[k] = bands.map { BandIndex(it) }.toMutableList()
+
             for (l in listens) {
-                val candidates = bandsByKey[normKey(l.artist)] ?: continue
+                val candidates = indexesByKey[normKey(l.artist)] ?: continue
                 val tk = trackKey(l.track)
                 if (tk.isEmpty()) continue
-                val albumKey = normKey(cleanAlbumTitle(l.album))
+                val albumKey = albumIdentityKey(l.album)
                 // 1) álbum da escuta bate com álbum registrado
                 val albumHits = mutableListOf<Track>()
                 if (albumKey.isNotEmpty()) {
-                    for (band in candidates) for (album in band.albums) {
-                        if (normKey(cleanAlbumTitle(album.title)) == albumKey) {
-                            for (t in album.tracks) if (trackKey(t.title) == tk) albumHits.add(t)
-                        }
+                    for (idx in candidates) {
+                        val inAlbum = idx.byAlbum[albumKey] ?: continue
+                        for (t in inAlbum) if (trackKey(t.title) == tk) albumHits.add(t)
                     }
                 }
                 val targets: List<Track> = if (albumHits.isNotEmpty()) {
@@ -216,9 +236,7 @@ object Sync {
                     emptyList() // ao vivo/coletânea não marca a versão de estúdio
                 } else {
                     // 2) sem álbum que bata: só título único entre os candidatos
-                    val all = mutableListOf<Track>()
-                    for (band in candidates) for (album in band.albums)
-                        for (t in album.tracks) if (trackKey(t.title) == tk) all.add(t)
+                    val all = candidates.flatMap { it.byTrack[tk] ?: emptyList() }
                     if (all.size == 1) all else emptyList()
                 }
                 for (t in targets) {
@@ -227,7 +245,7 @@ object Sync {
             }
             // conquistas geradas pela sincronização ganham data (sem celebração)
             for (b in store.bands) {
-                for (a in b.albums) if (a.complete && a.trophyAt == null) a.trophyAt = todayIso()
+                for (a in b.studioAlbums) if (a.complete && a.trophyAt == null) a.trophyAt = todayIso()
                 if (b.complete && b.trophyAt == null) b.trophyAt = todayIso()
             }
 
@@ -331,20 +349,22 @@ object Sync {
         top(artists)?.let { (k, c) ->
             st.put("topArtist", artistDisp[k]); st.put("topArtistCount", c)
         }
-        // gênero ponderado entre os 8 artistas mais ouvidos
+        // gênero ponderado: consulta UMA vez os 12 artistas mais
+        // ouvidos e reaproveita p/ destaque e distribuição (antes
+        // consultava a rede duas vezes, em sequência)
+        val genreCountsAll = HashMap<String, Int>()
+        var genreBaseAll = 0
         try {
-            val genreCounts = HashMap<String, Int>()
-            var genreBase = 0
-            for ((k, c) in artists.entries.sortedByDescending { it.value }.take(8)) {
+            for ((k, c) in artists.entries.sortedByDescending { it.value }.take(12)) {
                 val genre = genreLookup(artistDisp[k] ?: k)?.takeIf { it.isNotEmpty() }
                     ?: continue
-                genreCounts[genre] = (genreCounts[genre] ?: 0) + c
-                genreBase += c
+                genreCountsAll[genre] = (genreCountsAll[genre] ?: 0) + c
+                genreBaseAll += c
             }
-            top(genreCounts)?.let { (genre, c) ->
+            top(genreCountsAll)?.let { (genre, c) ->
                 st.put("genre", genre)
                 st.put("genreSpecific", Subgenre.isSpecific(genre))
-                st.put("genrePct", if (genreBase > 0) c * 100 / genreBase else 0)
+                st.put("genrePct", if (genreBaseAll > 0) c * 100 / genreBaseAll else 0)
             }
         } catch (e: Exception) { /* gênero é opcional */ }
         top(albums)?.let { (k, c) ->
@@ -378,45 +398,78 @@ object Sync {
         st.put("distinctArtists", artists.size)
         st.put("distinctAlbums", albums.size)
         st.put("distinctTracks", tracks.size)
-        // escutas por dia nos últimos 14 dias (fuso do aparelho)
+        // escutas por dia nos últimos 14 dias, no fuso LOCAL do
+        // aparelho (antes era meia-noite UTC: escuta da noite caía
+        // no dia seguinte e o gráfico parecia vazio/errado)
+        val cal = java.util.Calendar.getInstance()
+        cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+        cal.set(java.util.Calendar.MINUTE, 0)
+        cal.set(java.util.Calendar.SECOND, 0)
+        cal.set(java.util.Calendar.MILLISECOND, 0)
+        val todayStart = cal.timeInMillis
         val dayMs = 24L * 60 * 60 * 1000
-        val todayStart = System.currentTimeMillis() / dayMs * dayMs
         val byDay = IntArray(14)
         var firstTs = Long.MAX_VALUE
+        var lastTs = 0L
+        val activeDays = HashSet<Long>()
         for (l in listens) {
             if (l.ts <= 0) continue
-            if (l.ts * 1000 < firstTs) firstTs = l.ts * 1000
-            val idx = 13 - ((todayStart - l.ts * 1000) / dayMs).toInt()
+            val ms = l.ts * 1000
+            if (ms < firstTs) firstTs = ms
+            if (ms > lastTs) lastTs = ms
+            val dayStart = run {
+                val c = java.util.Calendar.getInstance()
+                c.timeInMillis = ms
+                c.set(java.util.Calendar.HOUR_OF_DAY, 0)
+                c.set(java.util.Calendar.MINUTE, 0)
+                c.set(java.util.Calendar.SECOND, 0)
+                c.set(java.util.Calendar.MILLISECOND, 0)
+                c.timeInMillis
+            }
+            activeDays.add(dayStart)
+            val diffDays = kotlin.math.round((todayStart - dayStart).toDouble() / dayMs).toInt()
+            val idx = 13 - diffDays
             if (idx in 0..13) byDay[idx]++
         }
         val days = JSONArray()
         val fmt = java.text.SimpleDateFormat("dd/MM", java.util.Locale("pt", "BR"))
         for (i in 0..13) {
+            val c = java.util.Calendar.getInstance()
+            c.timeInMillis = todayStart
+            c.add(java.util.Calendar.DAY_OF_YEAR, -(13 - i))
             val o = JSONObject()
-            o.put("label", fmt.format(java.util.Date(todayStart - (13 - i) * dayMs)))
+            o.put("label", fmt.format(c.time))
             o.put("count", byDay[i])
             days.put(o)
         }
         st.put("listensByDay", days)
-        val spanDays = if (firstTs == Long.MAX_VALUE) 1
-            else maxOf(1L, (System.currentTimeMillis() - firstTs) / dayMs + 1)
+        st.put("listensLast14", byDay.sum())
+        // média honesta: por dia corrido desde a 1ª escuta registrada
+        // na fonte, com o período exposto p/ a tela explicar (conta
+        // nova com 16 escutas num dia = 16,0/dia naquele período)
+        val spanDays = if (firstTs == Long.MAX_VALUE) 1L
+            else maxOf(1L, kotlin.math.round(
+                (todayStart - run {
+                    val c = java.util.Calendar.getInstance()
+                    c.timeInMillis = firstTs
+                    c.set(java.util.Calendar.HOUR_OF_DAY, 0)
+                    c.set(java.util.Calendar.MINUTE, 0)
+                    c.set(java.util.Calendar.SECOND, 0)
+                    c.set(java.util.Calendar.MILLISECOND, 0)
+                    c.timeInMillis
+                }).toDouble() / dayMs).toLong() + 1)
         st.put("avgPerDay", (listens.size * 10 / spanDays) / 10.0)
-        // distribuição de subgêneros (top 5 com %)
+        st.put("avgSpanDays", spanDays)
+        st.put("activeDays", activeDays.size)
+        if (firstTs != Long.MAX_VALUE) st.put("firstListenAt", firstTs / 1000)
+        // distribuição de subgêneros (top 5 com %), da mesma consulta
         try {
-            val genreCounts = HashMap<String, Int>()
-            var base = 0
-            for ((k, c) in artists.entries.sortedByDescending { it.value }.take(12)) {
-                val g = genreLookup(artistDisp[k] ?: k)?.takeIf { it.isNotEmpty() }
-                    ?: continue
-                genreCounts[g] = (genreCounts[g] ?: 0) + c
-                base += c
-            }
             val arr = JSONArray()
-            for ((g, c) in genreCounts.entries.sortedByDescending { it.value }.take(5)) {
+            for ((g, c) in genreCountsAll.entries.sortedByDescending { it.value }.take(5)) {
                 val o = JSONObject()
                 o.put("name", g)
                 o.put("count", c)
-                o.put("pct", if (base > 0) c * 100 / base else 0)
+                o.put("pct", if (genreBaseAll > 0) c * 100 / genreBaseAll else 0)
                 arr.put(o)
             }
             st.put("genres", arr)

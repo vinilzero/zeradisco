@@ -26,7 +26,7 @@ fun main(args: Array<String>) {
     check("nonStudio live at", isNonStudio("Live at Wembley"))
     check("nonStudio (Live)", isNonStudio("Show (Live)"))
     check("studio Live Through This", !isNonStudio("Live Through This"))
-    check("nonStudio EP 3+ faixas", isNonStudio("Something - EP"))
+    check("EP oficial entra", !isNonStudio("Something - EP"))
     check("nonStudio coletânea", isNonStudio("Greatest Hits"))
     check("studio ok", !isNonStudio("Fireworks"))
     check("pct 199/200 = 99", pctOf(199, 200) == 99)
@@ -171,7 +171,9 @@ fun main(args: Array<String>) {
         Import.AlbInfo(3, "Album", 2015, "", 8),    // homônimo legítimo
         Import.AlbInfo(4, "Outro", 2005, "", 9)
     ))
-    check("dedupe reedição x homônimo", deduped.size == 3 && deduped[0].id == 1L)
+    // v2.3.0: mesmo título = mesmo álbum (reedição/homônimo de fonte
+    // inflava Jethro Tull p/ 52 e Yes p/ 37); fica a edição mais antiga
+    check("dedupe reedição x homônimo", deduped.size == 2 && deduped[0].id == 1L)
     val chosen = Import.chooseRelease(listOf(
         Import.ReleaseInfo("deluxe", "Official", "2020-01-01", 20),
         Import.ReleaseInfo("original", "Official", "2000-01-01", 10),
@@ -293,8 +295,8 @@ fun main(args: Array<String>) {
     check("capas: atualizou tudo", coverFeedbackAction(28, 0, false) == "updated-all")
     check("capas: atualizou parte", coverFeedbackAction(10, 3, false) == "updated-partial")
     check("capas: nada faltando", coverFeedbackAction(0, 0, false) == "none-missing")
-    check("capas: não achou oferece retry", coverFeedbackAction(0, 5, false) == "retry-dialog")
-    check("capas: fonte falhou oferece retry", coverFeedbackAction(0, 5, true) == "retry-dialog")
+    check("capas: não achou oferece retry", coverFeedbackAction(0, 5, false) == "retry-toast")
+    check("capas: fonte falhou oferece retry", coverFeedbackAction(0, 5, true) == "retry-toast")
 
 
     // ===== BATERIA COMPLETA v2.1.2: todas as telas/funções simuláveis =====
@@ -307,7 +309,7 @@ fun main(args: Array<String>) {
     check("layout menu cabe 800dp", MainLayout.menuFitsScreen(800))
     check("layout 4 itens de menu", MainLayout.MENU_ITEMS == 4)
     check("layout engrenagem alvo 48 desenho discreto 14",
-        MainLayout.GEAR_TOUCH_DP == 48 && MainLayout.GEAR_DRAW_DP == 14)
+        MainLayout.GEAR_TOUCH_DP == 48 && MainLayout.GEAR_DRAW_DP == 21)
     // estrutura no código-fonte: alturas explícitas, ordem topo->conteúdo->menu
     val rootDir = fixtures.absoluteFile.parentFile.parentFile
     val mainSrc = File(rootDir, "app/src/main/kotlin/br/com/primecell/registrodealbuns/MainActivity.kt").readText()
@@ -432,9 +434,9 @@ fun main(args: Array<String>) {
     check("capas todos os feedbacks", listOf(
         coverFeedbackAction(5,0,false), coverFeedbackAction(5,2,false),
         coverFeedbackAction(0,0,false), coverFeedbackAction(0,2,true)
-    ) == listOf("updated-all","updated-partial","none-missing","retry-dialog"))
-    check("fonte: botão capas com progresso e retry",
-        mainSrc.contains("Buscando capas") && mainSrc.contains("Tentar de novo"))
+    ) == listOf("updated-all","updated-partial","none-missing","retry-toast"))
+    check("fonte: botão capas com progresso discreto sem modal",
+        mainSrc.contains("Buscando capas") && mainSrc.contains("coverChip"))
 
     // ---- Sincronização: as duas fontes, nunca desmarca ----
     val syncStore = Store(Context())
@@ -521,7 +523,7 @@ fun main(args: Array<String>) {
     check("fonte: boas-vindas na primeira abertura",
         mainSrc.contains("if (!store.started) { showWelcome(); return }") &&
         mainSrc.contains("Começar do zero") && mainSrc.contains("Importar backup"))
-    // backup no formato do Muse, mesmo tamanho do registro do Bruno:
+    // backup no formato do Muse, mesmo tamanho do registro do usuário:
     // 3 bandas, 25 álbuns, 278 faixas, 126 ouvidas, capas só como blobKey
     val museFull = JSONObject()
     museFull.put("app", "ZeraDisco"); museFull.put("backupVersion", 1)
@@ -585,13 +587,13 @@ fun main(args: Array<String>) {
 
 
     // ===== v2.2.0: refino visual igual ao Muse/referências =====
-    check("visual engrenagem discreta (desenho <= 1/3 do toque)",
-        VisualDesign.gearIsDiscreet() && VisualDesign.gearPaddingDp() == 17)
+    check("visual engrenagem discreta mas visivel (21dp)",
+        VisualDesign.gearIsDiscreet() && VisualDesign.gearPaddingDp() == 13)
     check("visual cards bem arredondados", VisualDesign.CARD_RADIUS_DP >= 20 &&
         VisualDesign.BUTTON_RADIUS_DP >= 16 && VisualDesign.MENU_RADIUS_DP >= 28)
     check("visual logo/anél/medalha em destaque",
         VisualDesign.LOGO_HEADER_DP >= 52 && VisualDesign.RING_DP >= 112 &&
-        VisualDesign.MEDAL_TROPHIES_WIDTH_DP >= 240)
+        VisualDesign.MEDAL_TROPHIES_WIDTH_DP in 130..170)
     check("fonte: fundo de show atrás de tudo",
         mainSrc.contains("ConcertBackdrop(this)") &&
         viewsSrc.contains("class ConcertBackdrop"))
@@ -606,7 +608,7 @@ fun main(args: Array<String>) {
     check("fonte: título Zera branco + Disco dourado e subtítulo",
         mainSrc.contains("brandText") &&
         mainSrc.contains("Sua jornada musical em conquistas"))
-    check("fonte: engrenagem com padding que centra 14dp em 48dp",
+    check("fonte: engrenagem com padding que centra 21dp em 48dp",
         mainSrc.contains("VisualDesign.gearPaddingDp()") &&
         !mainSrc.contains("setPadding(dp(14), dp(14), dp(14), dp(14))"))
     check("fonte: menu flutuante degradê e ícone de música em Bandas",
@@ -620,9 +622,9 @@ fun main(args: Array<String>) {
         mainSrc.contains("Faltam "))
     check("fonte: botões dourados em degradê e vazados",
         mainSrc.contains("goldBg()") && mainSrc.contains("outlineButton"))
-    check("fonte: cards em degradê com sombra",
-        mainSrc.contains("cardBg") && mainSrc.contains("elevation = dp(6)"))
-    check("fonte: disco de platina com arte da banda no centro",
+    check("fonte: cards em degradê sem elevation na rolagem",
+        mainSrc.contains("cardBg") && mainSrc.contains("elevation = 0f"))
+    check("fonte: disco de platina com capa na lateral",
         viewsSrc.contains("drawPlatinumDisc") &&
         viewsSrc.contains("drawAwardDisc"))
     val iconFg = File(rootDir,
@@ -634,7 +636,7 @@ fun main(args: Array<String>) {
         iconFg.contains("troféu") && iconFg.contains("#FFC21C"))
     check("ícone launcher: fundo roxo de show em degradê",
         iconBg.contains("gradient") && iconBg.contains("#2A1052"))
-    check("fonte: versão 2.2.2", mainSrc.contains("const val VERSION = \"2.2.2\""))
+    check("fonte: versão 2.4.0", mainSrc.contains("const val VERSION = \"2.4.0\""))
 
 
     // subgênero específico (tags) em pt-BR, sem inventar
@@ -660,7 +662,7 @@ fun main(args: Array<String>) {
         mainSrc.contains("BANDA MAIS OUVIDA") &&
         mainSrc.contains("ÁLBUM MAIS OUVIDO") &&
         mainSrc.contains("MÚSICA MAIS OUVIDA") &&
-        mainSrc.contains("trkAlbum?.cover"))
+        mainSrc.contains("albumCoverFile(kb, trkAlbum)"))
 
     // ===== v2.2.1: logo/conquista das imagens + sync + voltar =====
     check("artes novas embutidas (logo vinil)",
@@ -696,14 +698,14 @@ fun main(args: Array<String>) {
     // causa raiz: backup Muse sync_source=librefm sem librefm_username
     val sBackup = Store(Context())
     sBackup.apply(JSONObject("""{"bands":[],"settings":{
-        "sync_source":"librefm","listenbrainz_username":"BrunoWolf"}}"""))
+        "sync_source":"librefm","listenbrainz_username":"usuarioTeste"}}"""))
     check("backup sem usuário Libre.fm reaproveita o do ListenBrainz",
-        sBackup.syncSource == "librefm" && sBackup.libreUser == "BrunoWolf" &&
+        sBackup.syncSource == "librefm" && sBackup.libreUser == "usuarioTeste" &&
         sBackup.syncConfigured())
     val sBackup2 = Store(Context())
     sBackup2.apply(JSONObject("""{"bands":[],"settings":{
         "sync_source":"librefm","librefm_username":"outro",
-        "listenbrainz_username":"BrunoWolf"}}"""))
+        "listenbrainz_username":"usuarioTeste"}}"""))
     check("usuário Libre.fm do backup é respeitado",
         sBackup2.libreUser == "outro")
     check("fonte: sync manual completa com feedback claro",
@@ -774,9 +776,9 @@ fun main(args: Array<String>) {
 
 
     // ===== v2.2.2: engrenagem menor + discos de ouro/platina =====
-    check("engrenagem desenho 14dp em toque 48dp",
-        MainLayout.GEAR_DRAW_DP == 14 && MainLayout.GEAR_TOUCH_DP == 48 &&
-        VisualDesign.gearIsDiscreet() && VisualDesign.gearPaddingDp() == 17)
+    check("engrenagem desenho 21dp em toque 48dp",
+        MainLayout.GEAR_DRAW_DP == 21 && MainLayout.GEAR_TOUCH_DP == 48 &&
+        VisualDesign.gearIsDiscreet() && VisualDesign.gearPaddingDp() == 13)
     check("fonte: IconView respeita padding (desenho nao ocupa o toque)",
         viewsSrc.contains("width - paddingLeft - paddingRight") &&
         viewsSrc.contains("paddingLeft + w / 2"))
@@ -784,33 +786,649 @@ fun main(args: Array<String>) {
         viewsSrc.contains("fun drawAwardDisc") &&
         viewsSrc.contains("sulcos do vinil") &&
         viewsSrc.contains("#FFC21C") &&
-        viewsSrc.contains("rotulo central") || viewsSrc.contains("rótulo central"))
+        viewsSrc.contains("GOLD_CENTER_ART_FRACTION"))
     check("fonte: disco de platina prateado distinto do ouro",
         viewsSrc.contains("fun drawPlatinumDisc") &&
-        viewsSrc.contains("#DDE5F2") && viewsSrc.contains("#9FB0CC") &&
+        viewsSrc.contains("#F4F7FC") && viewsSrc.contains("#8FA3C4") &&
         viewsSrc.contains("drawDiscName"))
     check("fonte: disco cartunista sem quadro, nome embaixo, cores do app",
-        viewsSrc.contains("cartunista") &&
-        viewsSrc.contains("disc_gold") && viewsSrc.contains("disc_platina") &&
-        viewsSrc.contains("estrelinhas cartunistas") &&
+        viewsSrc.contains("rascunho aprovado") &&
+        viewsSrc.contains("disc_gold/disc_platina") &&
+        viewsSrc.contains("estrelinhas ao redor") &&
         viewsSrc.contains("DISCO DE OURO") &&
-        viewsSrc.contains("sem quadro/moldura") &&
+        viewsSrc.contains("capa quadrada") &&
         viewsSrc.contains("#1B0B3D"))
     check("fonte: sem medalha generica nas conquistas",
         !viewsSrc.contains("medal_gold") && !viewsSrc.contains("medal_platina") &&
         !mainSrc.contains("platina_frame"))
     check("fonte: discos em Inicio/Conquistas/prateleira/celebracao/compartilhar",
-        mainSrc.contains("MedalView(this, Net.coverBitmap(this, b.image))") &&
+        mainSrc.contains("MedalView(this, null, bandImageFile(b)") &&
         mainSrc.contains("TrophyIconView(this@MainActivity, true") &&
-        mainSrc.contains("drawIllustratedDisc(this, c, cx, 410f") &&
-        mainSrc.contains("drawDiscName(c, cx, 790f"))
+        mainSrc.contains("drawTrophyComposition(c, cx, 390f"))
     check("artes dos discos da ilustracao aprovada embutidas",
         listOf("disc_gold", "disc_platina").all {
             val f = File(artDir, "$it.b64"); f.exists() && f.length() > 10000
         })
     check("fonte: disco de ouro com capa do album/arte da banda",
-        mainSrc.contains("album.cover) ?: Net.coverBitmap(this, band.image)") &&
+        mainSrc.contains("existingFile(album.cover)") &&
+        mainSrc.contains("bandImageFile(band)") &&
         viewsSrc.contains("class TrophyIconView"))
+
+    // ===== v2.2.3: centro do disco = logo/capa do artista, grande =====
+    check("Platina: capa quadrada na lateral, centro limpo; Ouro como estava",
+        VisualDesign.PLATINA_COVER_SIDE_R == 0.88f &&
+        VisualDesign.GOLD_CENTER_ART_FRACTION == 0.36f &&
+        viewsSrc.contains("drawPlatinaSideCover") &&
+        viewsSrc.contains("centro limpo"))
+    check("fonte: sem o couro do meio (centro dourado/prateado tirado)",
+        viewsSrc.contains("centro limpo") &&
+        !viewsSrc.contains("rótulo central") &&
+        !viewsSrc.contains("r * 0.36f") && !viewsSrc.contains("r * 0.40f"))
+    check("fonte: capa lateral so na Platina + nome elegante",
+        viewsSrc.contains("drawTrophyComposition") &&
+        viewsSrc.contains("lateral inferior direita") &&
+        viewsSrc.contains("serif") &&
+        mainSrc.contains("drawTrophyComposition(c, cx, 390f"))
+    check("fonte: sem arte, capa lateral roxa do programa",
+        viewsSrc.contains("#2A1458") && viewsSrc.contains("#12082B"))
+    check("fonte: lista de albuns tambem passa capa/logo ao disco",
+        mainSrc.contains("TrophyIconView(this, false,") &&
+        mainSrc.split("existingFile(album.cover)").size >= 4)
+    check("furo pequeno no centro limpo da Platina",
+        VisualDesign.TROPHY_HOLE_FRACTION == 0.045f &&
+        viewsSrc.contains("furo central do vinil"))
+    // filtro de discografia: só estúdio da carreira (Metallica/Jethro Tull)
+    check("metallica: especiais fora (S&M, Garage, ao vivo, acustico)",
+        listOf("S&M", "S&M2", "Garage Inc.", "Live Shit: Binge & Purge",
+            "Through the Never", "Helping Hands... Live & Acoustic at the Masonic",
+            "Some Kind of Monster", "Live at Wembley",
+            "Greatest Hits", "Acoustic Sessions").all { isNonStudio(it) })
+    check("metallica: estudio fica",
+        listOf("Kill 'Em All", "Ride the Lightning", "Master of Puppets",
+            "...And Justice for All", "Metallica", "Load", "Reload",
+            "St. Anger", "Death Magnetic", "Hardwired... to Self-Destruct",
+            "72 Seasons", "Beyond Magnetic",
+            "The \$5.98 E.P. - Garage Days Re-Revisited").none { isNonStudio(it) })
+    check("jethro tull: especiais fora (coletanea, ao vivo, acustico, natal)",
+        listOf("Living in the Past", "Bursting Out", "A Little Light Music",
+            "BBC Sessions", "The Jethro Tull Christmas Album",
+            "Nothing Is Easy: Live at the Isle of Wight",
+            "Live at Montreux 2003", "Thick as a Brick 2").all { isNonStudio(it) })
+    check("jethro tull: estudio fica",
+        listOf("This Was", "Stand Up", "Benefit", "Aqualung",
+            "Thick as a Brick", "A Passion Play", "War Child",
+            "Songs from the Wood", "Heavy Horses", "Stormwatch",
+            "The Zealot Gene", "RökFlöte").none { isNonStudio(it) })
+    check("fonte: versao 2.4.0 no app",
+        mainSrc.contains("const val VERSION = \"2.4.0\""))
+
+
+    // ===== v2.2.4: dessincronia pager/menu ao voltar de item =====
+    // Fluxo do usuário: aba -> abre item/álbum -> volta. O pager é
+    // reconstruído sem largura; o encaixe na aba fica pendente e é
+    // aplicado no layout. Vale p/ TODAS as abas, não só Conquistas.
+    for (tab in 0..3) {
+        // voltar de tela interna com pilha: POP_STACK p/ a aba guardada
+        check("voltar de item na aba $tab: pilha manda",
+            BackNav.decide(2, tab, false, false) == BackNav.Action.POP_STACK)
+        // pager novo, ainda sem largura: encaixe pendente, nada aplicado
+        check("pager novo aba $tab sem largura: encaixe pendente",
+            PagerLayout.pendingSnapOffset(true, tab, 0, 4, false) == null)
+        // mediu/layout: encaixa EXATO na aba de onde ele voltou
+        val off = PagerLayout.pendingSnapOffset(true, tab, 1080, 4, false)
+        check("pager novo aba $tab encaixa na aba certa",
+            off == tab * 1080 && PagerLayout.menuInSync(off!!, 1080, 4, tab))
+        check("menu e conteudo sincronizados na aba $tab",
+            PagerLayout.indicatorPage(off!!, 1080, 4) == tab)
+    }
+    // o bug exato: conteudo no Inicio (scrollX=0), menu em Conquistas (2)
+    check("bug 2026-12-24 detectado como dessincronia",
+        !PagerLayout.menuInSync(0, 1080, 4, 2) &&
+        PagerLayout.menuInSync(2160, 1080, 4, 2))
+    check("encaixe pendente nao luta com o dedo",
+        PagerLayout.pendingSnapOffset(true, 2, 1080, 4, true) == null)
+    check("sem pendencia, sem encaixe forcado",
+        PagerLayout.pendingSnapOffset(false, 2, 1080, 4, false) == null)
+    check("fonte: pager aplica encaixe pendente no layout",
+        viewsSrc.contains("pendingSnap") &&
+        viewsSrc.contains("override fun onLayout") &&
+        viewsSrc.contains("applyPendingSnap()") &&
+        viewsSrc.contains("PagerLayout.pendingSnapOffset"))
+    check("fonte: onSizeChanged reencaixa sem comparar pageWidth velho",
+        viewsSrc.contains("newWidth > 0 && w != oldw"))
+    check("fonte: paginas recortadas (sem sobreposicao no deslize)",
+        viewsSrc.contains("clipChildren = true") &&
+        viewsSrc.contains("strip.clipChildren = true"))
+
+    // ===== v2.2.4: % e Platina so com albuns de estudio =====
+    val bMetal = Band("Metallica")
+    val mStudio = Album("Master of Puppets", 1986)
+    mStudio.tracks.addAll(listOf(Track("Battery", true), Track("Master of Puppets", true)))
+    val mSpecial = Album("S&M", 1999)
+    mSpecial.tracks.addAll((1..20).map { Track("Especial $it") })
+    val mLive = Album("Live Shit: Binge & Purge", 1993)
+    mLive.tracks.addAll((1..10).map { Track("Ao vivo $it", true) })
+    bMetal.albums.addAll(listOf(mStudio, mSpecial, mLive))
+    check("especial fora do denominador da banda",
+        bMetal.totalTracks == 2 && bMetal.heardTracks == 2)
+    check("100% e Platina so com estudio (especial incompleto nao pesa)",
+        bMetal.pct == 100 && bMetal.complete)
+    val bHalf = Band("Jethro Tull")
+    val jStudio = Album("Aqualung", 1971)
+    jStudio.tracks.addAll(listOf(Track("Aqualung", true), Track("Cross-Eyed Mary")))
+    val jSpecial = Album("Living in the Past", 1972)
+    jSpecial.tracks.addAll((1..5).map { Track("Coletanea $it", true) })
+    bHalf.albums.addAll(listOf(jStudio, jSpecial))
+    check("especial ouvido nao infla a porcentagem",
+        bHalf.pct == 50 && !bHalf.complete && bHalf.totalTracks == 2)
+    val bEmptyStudio = Band("Vazia")
+    bEmptyStudio.albums.add(Album("Estudio Vazio", 2000))
+    val eSpecial = Album("Greatest Hits", 2001)
+    eSpecial.tracks.add(Track("Hit", true)); bEmptyStudio.albums.add(eSpecial)
+    check("estudio vazio bloqueia Platina mesmo com especial completo",
+        !bEmptyStudio.complete && bEmptyStudio.pct == 0)
+
+    // limpeza segura: especiais saem da exibicao, estudio/marcacoes ficam,
+    // copia de seguranca interna guarda o registro inteiro de antes
+    val ctxClean = Context()
+    val sClean = Store(ctxClean)
+    sClean.apply(JSONObject(
+        "{\"started\":true,\"bands\":[{\"name\":\"Metallica\",\"albums\":[" +
+        "{\"title\":\"Kill 'Em All\",\"year\":1983,\"tracks\":[" +
+        "{\"title\":\"Hit the Lights\",\"heard\":true},{\"title\":\"The Four Horsemen\",\"heard\":true}]}," +
+        "{\"title\":\"S&M\",\"year\":1999,\"tracks\":[{\"title\":\"Especial\",\"heard\":true}]}," +
+        "{\"title\":\"Garage Inc.\",\"year\":1998,\"tracks\":[{\"title\":\"Cover\"}]}]}]}"
+    ))
+    check("limpeza: especiais fora do registro/exibicao",
+        sClean.bands[0].albums.map { it.title } == listOf("Kill 'Em All") &&
+        sClean.lastSpecialsRemoved == 2)
+    check("limpeza: estudio e marcacoes intactos, 100% Platina",
+        sClean.bands[0].heardTracks == 2 && sClean.bands[0].pct == 100 &&
+        sClean.bands[0].complete)
+    val safetyClean = ctxClean.filesDir.listFiles()
+        ?.firstOrNull { it.name.startsWith("backup-antes-limpeza-") }
+    check("limpeza: copia de seguranca interna com os especiais",
+        safetyClean != null && safetyClean.readText().contains("S&M") &&
+        safetyClean.readText().contains("Garage Inc."))
+    check("limpeza: especial removido nao volta na completude",
+        sClean.removedItems.any { it.contains("sm") } &&
+        !sClean.toJson().toString().contains("Garage"))
+    // abertura do app (load) limpa e persiste, avisando uma vez
+    val ctxLoad = Context()
+    File(ctxLoad.filesDir, "registro.json").writeText(
+        "{\"started\":true,\"bands\":[{\"name\":\"Jethro Tull\",\"albums\":[" +
+        "{\"title\":\"Aqualung\",\"year\":1971,\"tracks\":[{\"title\":\"Aqualung\",\"heard\":true}]}," +
+        "{\"title\":\"Bursting Out\",\"year\":1978,\"tracks\":[{\"title\":\"Ao Vivo\"}]}]}]}"
+    )
+    val sLoad = Store(ctxLoad); sLoad.load()
+    check("load: especial sai, estudio fica, aviso mostrado",
+        sLoad.bands[0].albums.map { it.title } == listOf("Aqualung") &&
+        sLoad.bands[0].heardTracks == 1 &&
+        (sLoad.loadWarning ?: "").contains("especial"))
+    check("load: limpeza persistida no arquivo",
+        !File(ctxLoad.filesDir, "registro.json").readText().contains("Bursting") &&
+        (ctxLoad.filesDir.listFiles()?.any { it.name.startsWith("backup-antes-limpeza-") } == true))
+    check("fonte: proximo trofeu/continuar so estudio",
+        mainSrc.contains("it.second.isStudio && !it.second.complete") &&
+        mainSrc.contains("band.studioAlbums.firstOrNull"))
+
+
+    // ===== v2.2.4: EPs oficiais entram e contam (todos) =====
+    check("EP: titulos reconhecidos",
+        isEpTitle("Something - EP") && isEpTitle("Something (EP)") &&
+        isEpTitle("The \$5.98 E.P. - Garage Days") && !isEpTitle("Fireworks"))
+    check("EP oficial nao e especial",
+        listOf("Beyond Magnetic", "Life Is a Long Song - EP",
+            "Ring Out, Solstice Bells - EP", "Jar of Flies - EP")
+            .none { isNonStudio(it) })
+    check("EP ao vivo/acustico/coletanea fora",
+        listOf("Live EP", "Acoustic EP", "Greatest Hits - EP",
+            "Sessions @AOL Music - EP", "Song - Single")
+            .all { isNonStudio(it) })
+    val bEp = Band("Com EP")
+    val epStudio = Album("Estudio", 2000)
+    epStudio.tracks.addAll(listOf(Track("A", true), Track("B", true)))
+    val epAlbum = Album("Beyond Magnetic", 2011)
+    epAlbum.tracks.addAll(listOf(Track("Hate Train"), Track("Just a Bullet Away")))
+    bEp.albums.addAll(listOf(epStudio, epAlbum))
+    check("EP pesa no denominador: sem ouvir o EP, nao e 100%",
+        bEp.totalTracks == 4 && bEp.pct == 50 && !bEp.complete)
+    epAlbum.tracks.forEach { it.heard = true }
+    check("EP ouvido fecha 100%/Platina",
+        bEp.pct == 100 && bEp.complete && bEp.studioAlbums.size == 2)
+    // limpeza mantem EP oficial, tira EP ao vivo
+    val ctxEp = Context(); val sEp = Store(ctxEp)
+    sEp.apply(JSONObject(
+        "{\"started\":true,\"bands\":[{\"name\":\"Metallica\",\"albums\":[" +
+        "{\"title\":\"Beyond Magnetic\",\"year\":2011,\"tracks\":[{\"title\":\"Hate Train\",\"heard\":true}]}," +
+        "{\"title\":\"Live EP\",\"year\":2012,\"tracks\":[{\"title\":\"Ao Vivo\"}]}]}]}"
+    ))
+    check("limpeza: EP oficial fica, EP ao vivo sai",
+        sEp.bands[0].albums.map { it.title } == listOf("Beyond Magnetic") &&
+        sEp.bands[0].heardTracks == 1 && sEp.lastSpecialsRemoved == 1)
+    val importSrc = File(rootDir,
+        "app/src/main/kotlin/br/com/primecell/registrodealbuns/Import.kt").readText()
+    check("fonte: iTunes aceita EP curto e MusicBrainz busca album|ep",
+        importSrc.contains("classifyCandidates") &&
+        importSrc.contains("type=album%7Cep"))
+    check("fonte: migracao busca EPs nas bandas ja registradas",
+        importSrc.contains("epMigration") &&
+        mainSrc.contains("discographyVersion >= 4"))
+
+    // ===== v2.2.4: bateria estrutural usabilidade/interface =====
+    // navegacao entre abas: menu 4 itens, ordem e destinos
+    check("ui: menu Início/Bandas/Conquistas/Perfil na ordem",
+        mainSrc.indexOf("\"Início\"") < mainSrc.indexOf("\"Bandas\"") &&
+        mainSrc.indexOf("\"Bandas\"") < mainSrc.indexOf("\"Conquistas\"") &&
+        mainSrc.indexOf("\"Conquistas\"") < mainSrc.indexOf("\"Perfil\"") &&
+        MainLayout.MENU_ITEMS == 4)
+    check("ui: tocar no menu vai p/ aba e guarda pilha p/ voltar",
+        mainSrc.contains("navStack.add(intArrayOf(screen, curBand, curAlbum, mainTab))") &&
+        mainSrc.contains("showMain(idx)"))
+    check("ui: indicador do menu acompanha pager e acende item certo",
+        mainSrc.contains("updateMenuIndicator") &&
+        mainSrc.contains("onPageScrolled") && mainSrc.contains("onPageSelected"))
+    // deslize: horizontal troca, vertical rola, encaixe exato, 1 aba/gesto
+    check("ui: deslize horizontal troca, vertical nao",
+        pagerIsHorizontalDrag(-90f, 15f, 24f) && !pagerIsHorizontalDrag(-20f, 90f, 24f))
+    check("ui: deslize encaixa exato e nao pula abas",
+        (0..3).all { PagerLayout.isSnapped(PagerLayout.snapOffsetPx(it, 1080, 4), 1080) } &&
+        pagerTargetPage(2, 3200, 1080, -2000f, 400f, 4) == 3)
+    check("ui: linha interna horizontal fica com gesto na borda",
+        viewsSrc.contains("childCanScrollHorizontally"))
+    // voltar: todas as telas
+    check("ui: voltar de faixas/albuns/configuracoes/aba/celebracao",
+        BackNav.decide(2, 2, false, false) == BackNav.Action.POP_STACK &&
+        BackNav.decide(1, 1, false, false) == BackNav.Action.POP_STACK &&
+        BackNav.decide(4, 3, false, false) == BackNav.Action.POP_STACK &&
+        BackNav.decide(0, 2, true, false) == BackNav.Action.GO_HOME_TAB &&
+        BackNav.decide(0, 0, true, true) == BackNav.Action.CLOSE_CELEBRATION &&
+        BackNav.decide(0, 0, true, false) == BackNav.Action.CLOSE_APP)
+    check("ui: voltar visivel nas telas internas",
+        mainSrc.contains("contentDescription = \"Voltar\""))
+    // prateleira: expande no lugar, estado guardado, sem reconstruir
+    check("ui: prateleira por banda expande/recolhe no lugar",
+        mainSrc.contains("Prateleira por banda") &&
+        mainSrc.contains("expandedShelf.add(band.name)") &&
+        mainSrc.contains("expandedShelf.remove(band.name)") &&
+        mainSrc.contains("detail.visibility = View.VISIBLE"))
+    check("ui: prateleira item abre faixas do album",
+        mainSrc.contains("showTracks(store.bands.indexOf(band), band.albums.indexOf(album))"))
+    // configuracoes: sincronizacao, onde ouvir, capas, sobre, apagar c/ confirmacao
+    check("ui: configuracoes completas",
+        mainSrc.contains("showSettings()") && mainSrc.contains("\"Sincronização\"") &&
+        mainSrc.contains("\"Onde ouvir\"") && mainSrc.contains("Atualizar capas agora") &&
+        mainSrc.contains("\"Sobre\"") && mainSrc.contains("Apagar todos os dados") &&
+        mainSrc.contains("confirm(\"Apagar dados?\""))
+    check("ui: engrenagem discreta 21dp toque 48dp abre configuracoes",
+        MainLayout.GEAR_DRAW_DP == 21 && MainLayout.GEAR_TOUCH_DP == 48 &&
+        VisualDesign.gearIsDiscreet())
+    // perfil: so estatisticas, graficos, sem trofeu
+    val profileSrc = mainSrc.substringAfter("private fun buildProfilePage")
+        .substringBefore("private fun fetchStatsAsync")
+    check("ui: perfil estatisticas/graficos sem trofeu nem conquista",
+        profileSrc.contains("Escutas por dia") &&
+        profileSrc.contains("Subgêneros que você ouve") &&
+        !profileSrc.contains("Sala de Troféus") &&
+        !profileSrc.contains("Próximo troféu"))
+    check("ui: perfil busca estatisticas ao entrar na aba",
+        mainSrc.contains("if (page == 3) fetchStatsAsync") &&
+        mainSrc.contains("if (target == 3) fetchStatsAsync"))
+    // adicionar artista: busca, homonimos, discografia estudio+EP
+    check("ui: adicionar banda pela busca",
+        mainSrc.contains("+ Adicionar banda") && mainSrc.contains("chooseAddBand()") &&
+        mainSrc.contains("setTitle(\"Adicionar banda\")"))
+    check("ui: busca funde fontes e separa homonimos",
+        Import.mergeHits(listOf(
+            listOf(Import.ArtistHit("Angra", itunesId = 1)),
+            listOf(Import.ArtistHit("Angra", deezerId = 2))
+        )).size == 1)
+    // sincronizacao: fontes, feedback, nunca desmarca, descobertas
+    check("ui: sincronizacao com feedback e erro visivel",
+        mainSrc.contains("Sincronizando com") &&
+        mainSrc.contains("Sincronização falhou") &&
+        mainSrc.contains("Última sincronização falhou"))
+    check("ui: descobertas sempre visivel no Inicio c/ adicionar/ignorar",
+        mainSrc.contains("sectionTitle(\"search\", \"Descobertas\")"))
+    val syncUi = Store(Context())
+    val syncBandUi = Band("UiSync"); val syncAlbUi = Album("UiAlb", 2000)
+    syncAlbUi.tracks.addAll(listOf(Track("Uma", true), Track("Duas")))
+    syncBandUi.albums.add(syncAlbUi); syncUi.bands.add(syncBandUi)
+    Sync.applyListens(syncUi, listOf(Listen("UiSync", "Duas", "UiAlb", 1)))
+    Sync.applyListens(syncUi, emptyList())
+    check("ui: sync marca e nunca desmarca", syncAlbUi.tracks.all { it.heard })
+    // acessibilidade/alvos: descricoes e toque minimo
+    check("ui: descricoes de acessibilidade nos controles",
+        mainSrc.contains("contentDescription = \"Configurações\"") &&
+        mainSrc.contains("contentDescription = label") &&
+        mainSrc.contains("Fechar celebração"))
+    check("ui: layout nao estoura tela comum",
+        MainLayout.menuFitsScreen(640) && MainLayout.contentHeightDp(640) > 320)
+
+
+    // ---- desempenho capas + Platina preservada (v2.3.0) ----
+    check("perf: capas presentes = zero rede",
+        CoverPerf.networkNeeded(0, 0) == 0 && CoverPerf.networkNeeded(5, 2) == 2)
+    check("perf: falha registrada nao repete na abertura",
+        !CoverPerf.shouldTry(1000, 1000 + 60_000, force = false) &&
+        CoverPerf.shouldTry(1000, 1000 + CoverPerf.VALIDITY_MS, force = false) &&
+        CoverPerf.shouldTry(1000, 1000, force = true))
+    check("perf: paralelismo com limite e MB limitado",
+        CoverPerf.MAX_PARALLEL_BANDS in 2..4 && CoverPerf.MAX_MUSICBRAINZ_PER_RUN <= 5)
+    val platBand = Band("Preservada", trophyAt = "2026-12-23")
+    val pb1 = Album("Estudio", 2000); pb1.tracks.add(Track("A", true)); pb1.trophyAt = "2026-12-23"
+    val pbEp = Album("Novo - EP", 2024); pbEp.tracks.add(Track("B"))
+    platBand.albums.addAll(listOf(pb1, pbEp))
+    check("platina preservada com EP novo no denominador",
+        platBand.hasPlatina && !platBand.complete && platBand.pct == 50 &&
+        platBand.trophyAt == "2026-12-23" && platBand.goldCount == 1 && pb1.hasGold)
+    val attStore = Store(Context())
+    attStore.coverAttempts[CoverPerf.attemptKey("Angra", "Fireworks")] = 12345
+    val attJson = attStore.toJson()
+    val attRestored = Store(Context()); attRestored.apply(
+        org.json.JSONObject(attJson.toString()).put("bands", org.json.JSONArray())
+            .put("discographyVersion", 4))
+    check("perf: tentativas de capa persistem",
+        attRestored.coverAttempts[CoverPerf.attemptKey("Angra", "Fireworks")] == 12345L)
+    check("perf: manual nao reimporta banda completa",
+        importSrc.contains("if (!partial && !missingCover) return@submit") &&
+        importSrc.contains("MAX_PARALLEL_BANDS"))
+    check("perf: abertura sem dialogo de capas, progresso nao bloqueante",
+        !mainSrc.contains("Capas não encontradas") &&
+        mainSrc.contains("coverChip") && mainSrc.contains("isClickable = false"))
+    check("perf: paginas preguicosas e reuso do pager",
+        mainSrc.contains("ensurePageBuilt") && mainSrc.contains("cachedPager") &&
+        mainSrc.contains("dataDirty"))
+    check("platina exibida preservada nas telas",
+        mainSrc.contains("hasPlatina") && mainSrc.contains("Platina preservada"))
+
+    // ===== v2.3.0: os 9 itens do usuário + auditoria =====
+    // 9) menu direto sem passar pelas intermediárias; vizinha anima
+    check("v230 menu Início->Perfil direto, vizinha anima",
+        PagerLayout.menuJumpIsDirect(0, 3) && PagerLayout.menuJumpIsDirect(3, 0) &&
+        !PagerLayout.menuJumpIsDirect(0, 1) &&
+        !PagerLayout.shouldAnimateMenuJump(0, 3, true) &&
+        PagerLayout.shouldAnimateMenuJump(1, 2, true) &&
+        !PagerLayout.shouldAnimateMenuJump(1, 2, false))
+    check("v230 fonte: salto direto + sem construir no deslize",
+        viewsSrc.contains("shouldAnimateMenuJump") && viewsSrc.contains("scrollTo(offset, 0)") &&
+        mainSrc.contains("NUNCA construir página no meio do deslize") &&
+        mainSrc.contains("refreshCurrent") && viewsSrc.contains("isSettled"))
+    // 4/5) Jethro Tull 52 / Yes 37: especiais e edições fora
+    check("v230 jethro: coletâneas/ao vivo/orquestral fora",
+        listOf("Original Masters", "M.U. The Best of Jethro Tull",
+            "Repeat - The Best of Jethro Tull", "20 Years of Jethro Tull",
+            "Nightcap", "Through the Years", "Aqualung Live",
+            "Thick as a Brick Live in Iceland",
+            "The Best of Acoustic Jethro Tull", "Live at Madison Square Garden 1978")
+            .all { isNonStudio(it) })
+    check("v230 yes: ao vivo/coletâneas fora, estúdio fica",
+        listOf("Yessongs", "Yesshows", "9012Live: The Solos", "Keys to Ascension",
+            "Keys to Ascension 2", "House of Yes", "Symphonic Live",
+            "In the Present - Live from Lyon", "Yes 50 Live",
+            "Progeny: Seven Shows from Seventy-Two", "Classic Yes",
+            "The Ultimate Yes").all { isNonStudio(it) } &&
+        listOf("The Yes Album", "Fragile", "Close to the Edge", "90125",
+            "Big Generator", "Talk", "The Ladder", "Magnification",
+            "Fly from Here", "Heaven & Earth", "The Quest", "Mirror to the Sky")
+            .none { isNonStudio(it) })
+    check("v230 edição é o mesmo álbum (remaster/deluxe/remix)",
+        albumIdentityKey("Aqualung (2011 Remaster)") == albumIdentityKey("Aqualung") &&
+        albumIdentityKey("Fragile (Deluxe Edition)") == albumIdentityKey("Fragile") &&
+        albumIdentityKey("Close to the Edge (Steven Wilson Remix)") ==
+            albumIdentityKey("Close to the Edge") &&
+        albumIdentityKey("90125 (Expanded & Remastered)") == albumIdentityKey("90125"))
+    val dedupEd = Import.dedupeAlbums(listOf(
+        Import.AlbInfo(1, "Aqualung", 1971, "", 11),
+        Import.AlbInfo(2, "Aqualung (2011 Remaster)", 2011, "", 11),
+        Import.AlbInfo(3, "Aqualung (40th Anniversary Special Edition)", 2011, "", 17),
+        Import.AlbInfo(4, "Stand Up", 1969, "", 10)))
+    check("v230 dedupe edições: 4 viram 2, fica o original",
+        dedupEd.size == 2 && dedupEd.any { it.id == 1L })
+    // limpeza funde duplicadas preservando marcações/troféu; homônimo fica
+    val dupStore = Store(Context())
+    dupStore.apply(org.json.JSONObject(
+        """{"discographyVersion":2,"bands":[{"name":"Jethro Tull","trophyAt":"2026-12-23","albums":[
+        {"title":"Aqualung","year":1971,"trophyAt":"2026-12-20","tracks":[{"title":"Aqualung","heard":true},{"title":"Cross-Eyed Mary"}]},
+        {"title":"Aqualung (2011 Remaster)","year":2011,"cover":"capa.jpg","tracks":[{"title":"Aqualung","heard":false},{"title":"Cross-Eyed Mary","heard":true},{"title":"Bonus"}]},
+        {"title":"Stand Up","year":1969,"tracks":[{"title":"A New Day Yesterday","heard":true}]},
+        {"title":"Stand Up","year":2001,"tracks":[{"title":"Outra","heard":true},{"title":"Mais"}]},
+        {"title":"Original Masters","year":1985,"tracks":[{"title":"Living in the Past","heard":true}]}
+        ]}]}"""))
+    val jt = dupStore.bands[0]
+    check("v230 limpeza: duplicada fundida, especial fora, homônimo fica",
+        jt.albums.size == 3 && dupStore.lastDuplicatesMerged == 1 &&
+        dupStore.lastSpecialsRemoved == 1)
+    val aq = jt.albums.first { it.title == "Aqualung" }
+    check("v230 fusão preserva ouvidas/capa/troféu, bônus fora do denominador",
+        aq.heardCount == 2 && aq.tracks.size == 2 && aq.cover == "capa.jpg" &&
+        aq.trophyAt == "2026-12-20" && jt.trophyAt == "2026-12-23")
+    // 2/3) capa/foto reserva: Platina e Ouro nunca vazios se há imagem
+    val fb = Band("Angra")
+    val fa1 = Album("Angels Cry", 1993); fa1.cover = "angels.jpg"
+    val fa2 = Album("Holy Land", 1996)
+    fb.albums.addAll(listOf(fa1, fa2))
+    check("v230 reserva de imagem banda/álbum",
+        fb.displayImage == "angels.jpg" && fa2.displayCover(fb) == "angels.jpg" &&
+        fa1.displayCover(fb) == "angels.jpg" &&
+        Band("SemFoto").displayImage == null)
+    check("v230 fonte: platina/ouro/perfil usam reserva",
+        mainSrc.contains("bandImageFile(b)") && mainSrc.contains("bandImageFile(band)") &&
+        mainSrc.contains("albumCoverFile(band, album)") &&
+        importSrc.contains("albumIdentityKey"))
+    // 6) Avenged coerência: EP oficial conta, conquista preservada (já acima)
+    check("v230 avenged: EP oficial dentro, especial fora",
+        !isNonStudio("Diamonds in the Rough") &&
+        isNonStudio("Live in the LBC & Diamonds in the Rough") &&
+        !isNonStudio("Black Reign - EP"))
+    // 7) Perfil: média com período, fuso local, campos novos
+    val tz = java.util.TimeZone.getTimeZone("America/Sao_Paulo")
+    val cal = java.util.Calendar.getInstance(tz)
+    cal.set(2026, 11, 24, 22, 30, 0) // ontem à noite (BRT); cal.set(java.util.Calendar.MILLISECOND, 0)
+    val evening = cal.timeInMillis / 1000
+    val prevTz = java.util.TimeZone.getDefault()
+    java.util.TimeZone.setDefault(tz)
+    val stats16 = Sync.buildStats(
+        (1..16).map { Listen("Jethro Tull", "RökFlöte", "Faixa $it", evening) },
+        16, "librefm", "usuarioTeste")
+    check("v230 stats: média com período rotulado (desde ontem = 2d)",
+        stats16.optInt("totalListens") == 16 &&
+        stats16.optInt("avgSpanDays") == 2 && stats16.optInt("activeDays") == 1 &&
+        stats16.optLong("firstListenAt") == evening &&
+        stats16.optInt("listensLast14") == 16)
+    java.util.TimeZone.setDefault(prevTz)
+    val byDay16 = stats16.optJSONArray("listensByDay")
+    check("v230 stats: escuta 22h30 cai no dia local (não UTC)",
+        byDay16 != null && byDay16.length() == 14 &&
+        (0 until 14).any {
+            byDay16.optJSONObject(it)?.optInt("count") == 16 &&
+            byDay16.optJSONObject(it)?.optString("label") == "24/12"
+        })
+    check("v230 fonte: perfil explica período e dias ouvindo",
+        mainSrc.contains("Histórico desde") && mainSrc.contains("Dias ouvindo") &&
+        mainSrc.contains("Média/dia (") && mainSrc.contains("Histórico curto"))
+    // 8) textos cortados / geometria
+    check("v230 fonte: próximo troféu título/banda separados, chevron 24",
+        mainSrc.contains("nextTrophy.second.title, 16") &&
+        mainSrc.contains("dp(24), dp(26)") && !mainSrc.contains("ellipsize = TextUtils.TruncateAt.END\n            if (bold)"))
+    check("v240 fonte: discos recentes cabem 3 sem corte",
+        mainSrc.contains("TrophyLayout.recentGoldCellDp") &&
+        viewsSrc.contains("2.62f"))
+    check("v230 fonte: gráfico reserva topo e rótulos sem sobrepor",
+        viewsSrc.contains("topReserve") && viewsSrc.contains("só extremos + hoje"))
+    // desempenho/integridade
+    check("v230 fonte: sync indexado, cache em bytes, UI guardada",
+        File(rootDir, "app/src/main/kotlin/br/com/primecell/registrodealbuns/Sync.kt")
+            .readText().contains("indexesByKey") &&
+        File(rootDir, "app/src/main/kotlin/br/com/primecell/registrodealbuns/Net.kt")
+            .readText().contains("16L * 1024 * 1024") &&
+        mainSrc.contains("postUi") && mainSrc.contains("dirtyPages"))
+    check("v230 live/acoustic version fora, Masters of Reality dentro",
+        isNonStudio("Song (Live Version)") && isNonStudio("Album (Acoustic Version)") &&
+        !isNonStudio("Masters of Reality") && !isNonStudio("Live Through This") &&
+        normKey("ØMNI") == normKey("OMNI"))
+    check("v230 capa falha tenta de novo em 24h (não 7 dias)",
+        CoverPerf.VALIDITY_MS == 24L * 60 * 60 * 1000)
+
+    // ===== v2.4.0: Platina lateral, Conquistas compacta, discografia oficial =====
+    // geometria Platina: capa lateral dentro da view em todos os tamanhos
+    for ((w, h, name) in listOf(
+        Triple(148f, 152f, false), Triple(116f, 116f, false),
+        Triple(64f, 64f, false), Triple(280f, 310f, true),
+        Triple(320f, 360f, true), Triple(1080f, 900f, true)
+    )) {
+        check("v240 platina cabe ${w.toInt()}x${h.toInt()} nome=$name",
+            TrophyLayout.platinaFits(w, h, name))
+    }
+    val coverRect = TrophyLayout.platinaCoverRect(100f, 100f, 50f)
+    check("v240 capa lateral quadrada na inferior direita",
+        coverRect[2] - coverRect[0] == 44f &&
+        coverRect[3] - coverRect[1] == 44f &&
+        coverRect[0] > 100f && coverRect[1] > 100f &&
+        coverRect[2] > 150f) // passa da borda do disco, como no rascunho
+    check("v240 card Platina compacto (não ocupa a tela)",
+        TrophyLayout.platinaCardIsCompact(640) &&
+        TrophyLayout.platinaCardHeightDp() <= 200 &&
+        VisualDesign.MEDAL_TROPHIES_WIDTH_DP == 148)
+    // Ouro recentes: 3 células exatas em larguras diferentes, sem corte
+    for (screen in listOf(320, 360, 393, 412, 480)) {
+        val cell = TrophyLayout.recentGoldCellDp(screen)
+        check("v240 ouro recentes 3 cabem em ${screen}dp",
+            cell * 3 + 20 <= screen - 32 &&
+            TrophyLayout.recentGoldIconDp(screen) >= 64)
+    }
+    check("v240 fonte: alfa restaurado + filtro bilinear (nitidez)",
+        viewsSrc.contains("p.alpha = 255") &&
+        viewsSrc.contains("isFilterBitmap = true") &&
+        viewsSrc.contains("FILTER_BITMAP_FLAG") &&
+        viewsSrc.contains("centerCropSrc") &&
+        viewsSrc.contains("SweepGradient"))
+    check("v240 fonte: sem elevation/clip na rolagem de Conquistas",
+        mainSrc.contains("clipChildren = true") &&
+        viewsSrc.contains("filhos também recortados") &&
+        !mainSrc.contains("elevation = dp(6)"))
+    check("v240 fonte: capa ausente usa reserva que existe",
+        mainSrc.contains("existingFile(album.cover)") &&
+        viewsSrc.contains("fallbackFile") &&
+        File(rootDir, "app/src/main/kotlin/br/com/primecell/registrodealbuns/Net.kt")
+            .readText().contains("fila de callbacks"))
+
+    // classificação pelo tipo OFICIAL, não pelo nome
+    check("v240 tipo oficial: estúdio/EP entram, resto fora",
+        isEligibleRelease("Qualquer Nome", "album", "") &&
+        isEligibleRelease("Curto", "ep", "") &&
+        !isEligibleRelease("Nome Inocente", "album", "live") &&
+        !isEligibleRelease("Nome Inocente", "album", "compilation") &&
+        !isEligibleRelease("Nome Inocente", "single", "") &&
+        !isEligibleRelease("Nome Inocente", "album", "remix") &&
+        !isEligibleRelease("Nome Inocente", "album", "bootleg") &&
+        !isEligibleRelease("Nome Inocente", "broadcast", "") &&
+        isEligibleRelease("Concert for Group and Orchestra", "album", ""))
+    check("v240 sem metadado: nome reforça, EP curto entra",
+        isEligibleRelease("Fireworks", "", "") &&
+        !isEligibleRelease("Live at Wembley", "", "") &&
+        isEligibleRelease("Algo - EP", "ep", ""))
+    val classes240 = listOf(
+        Import.ReleaseClass("Aqualung", "album", "", 1971),
+        Import.ReleaseClass("Aqualung", "album", "live", 2005),
+        Import.ReleaseClass("Living in the Past", "album", "compilation", 1972),
+        Import.ReleaseClass("Life Is a Long Song", "ep", "", 1971),
+        Import.ReleaseClass("Bursting Out", "album", "live", 1978),
+        Import.ReleaseClass("Song", "single", "", 1971),
+        Import.ReleaseClass("Remixes", "album", "remix", 2003)
+    )
+    val cands240 = listOf(
+        Import.AlbInfo(1, "Aqualung", 1971, "", 11),
+        Import.AlbInfo(2, "Aqualung", 2005, "", 11),
+        Import.AlbInfo(3, "Living in the Past", 1972, "", 13),
+        Import.AlbInfo(4, "Life Is a Long Song", 1971, "", 5),
+        Import.AlbInfo(5, "Bursting Out", 1978, "", 18),
+        Import.AlbInfo(6, "Song", 1971, "", 2),
+        Import.AlbInfo(7, "Remixes", 2003, "", 10),
+        Import.AlbInfo(8, "Stand Up", 1969, "", 10),
+        Import.AlbInfo(9, "Curto - EP", 2020, "", 2),
+        Import.AlbInfo(10, "Solto", 2020, "", 1)
+    )
+    val kept240 = Import.classifyCandidates(cands240, classes240)
+    check("v240 classify: só estúdio+EP oficial (ano decide homônimo)",
+        kept240.map { it.id } == listOf(1L, 4L, 8L, 9L) &&
+        kept240.first { it.id == 1L }.releaseType == "album" &&
+        kept240.first { it.id == 4L }.releaseType == "ep")
+    check("v240 fonte: MusicBrainz primary/secondary + Deezer record_type",
+        importSrc.contains("primary-type") &&
+        importSrc.contains("secondary-types") &&
+        importSrc.contains("record_type") &&
+        importSrc.contains("officialClasses") &&
+        importSrc.contains("revalidateBand"))
+
+    // migração v2.3.0 -> v2.4.0: troféus/datas/Fireworks 90% preservados,
+    // especial com tipo oficial sai, Ouro já ganho não some
+    val migStore = Store(Context())
+    migStore.apply(org.json.JSONObject(
+        """{"started":true,"discographyVersion":3,"syncSource":"librefm",
+        "libreUser":"usuarioTeste","bands":[
+        {"name":"Avenged Sevenfold","trophyAt":"2026-12-23","albums":[
+          {"title":"City of Evil","year":2005,"trophyAt":"2026-12-23","releaseType":"album",
+           "tracks":[{"title":"Beast and the Harlot","heard":true}]}]},
+        {"name":"Bacamarte","trophyAt":"2026-12-25","albums":[
+          {"title":"Depois do Fim","year":1983,"trophyAt":"2026-12-25","releaseType":"album",
+           "tracks":[{"title":"UFO","heard":true}]},
+          {"title":"Sete Cidades","year":1999,"trophyAt":"2026-12-25","releaseType":"album",
+           "tracks":[{"title":"Sete Cidades","heard":true}]}]},
+        {"name":"Angra","albums":[
+          {"title":"Fireworks","year":1998,"releaseType":"album","tracks":[
+            {"title":"F1","heard":true},{"title":"F2","heard":true},
+            {"title":"F3","heard":true},{"title":"F4","heard":true},
+            {"title":"F5","heard":true},{"title":"F6","heard":true},
+            {"title":"F7","heard":true},{"title":"F8","heard":true},
+            {"title":"F9","heard":true},{"title":"F10"}]},
+          {"title":"Angra ao Vivo","year":2000,"releaseType":"album",
+           "secondaryTypes":"live","tracks":[{"title":"Live","heard":true}]},
+          {"title":"Especial com Ouro","year":2001,"releaseType":"album",
+           "secondaryTypes":"compilation","trophyAt":"2026-12-20",
+           "tracks":[{"title":"Hit","heard":true}]}
+        ]}]}"""))
+    val migAngra = migStore.bands.first { it.name == "Angra" }
+    val migFireworks = migAngra.albums.first { it.title == "Fireworks" }
+    check("v240 migração: Platinas e datas preservadas",
+        migStore.bands[0].trophyAt == "2026-12-23" &&
+        migStore.bands[1].trophyAt == "2026-12-25" &&
+        migStore.bands[1].goldCount == 2)
+    check("v240 migração: Fireworks continua 90%, faltando 1",
+        migFireworks.pct == 90 && migFireworks.heardCount == 9 &&
+        migFireworks.tracks.size == 10)
+    check("v240 migração: especial oficial sai, Ouro ganho preservado",
+        migAngra.albums.none { it.title == "Angra ao Vivo" } &&
+        migAngra.albums.any { it.title == "Especial com Ouro" && it.hasGold } &&
+        migAngra.studioAlbums.map { it.title } == listOf("Fireworks") &&
+        migAngra.goldCount == 1 && migStore.libreUser == "usuarioTeste")
+    val migJson = migStore.toJson().toString()
+    check("v240 tipo oficial persiste no backup",
+        migJson.contains("releaseType") && migJson.contains("secondaryTypes"))
+    val migRestored = Store(Context())
+    migRestored.apply(org.json.JSONObject(migJson))
+    check("v240 backup roundtrip preserva troféus e classificação",
+        migRestored.bands[0].trophyAt == "2026-12-23" &&
+        migRestored.bands.first { it.name == "Angra" }
+            .studioAlbums.map { it.title } == listOf("Fireworks"))
+    check("v240 títulos reais: duplicata/especial que escapava",
+        albumIdentityKey("WarChild") == albumIdentityKey("War Child") &&
+        albumIdentityKey("Aqualung (40th Anniversary Special Edition) [2011 Steven Wilson Mix]") ==
+            albumIdentityKey("Aqualung") &&
+        albumIdentityKey("Fly from Here: Return Trip") ==
+            albumIdentityKey("Fly From Here") &&
+        albumIdentityKey("A Passion Play (An Extended Performance)") ==
+            albumIdentityKey("A Passion Play") &&
+        !isEligibleRelease("5 Album Set: Aqualung / A Passion Play", "album", "") &&
+        !isEligibleRelease("The Jethro Tull Christmas Album", "album", "") &&
+        !isEligibleRelease("Original John Peel Session: 5th November 1968 - EP", "ep", "") &&
+        !isEligibleRelease("The BBC Recordings 1969-1970", "album", ""))
+    check("v240 fonte: aviso de migração + cópia de segurança",
+        mainSrc.contains("result.specialsRemoved") &&
+        mainSrc.contains("Cópia de segurança guardada") &&
+        File(rootDir, "app/src/main/kotlin/br/com/primecell/registrodealbuns/Store.kt")
+            .readText().contains("backup-antes-limpeza-"))
+
 
     println("== $passed passaram, $failed falharam ==")
     if (failed > 0) kotlin.system.exitProcess(1)

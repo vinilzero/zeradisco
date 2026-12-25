@@ -81,9 +81,9 @@ object Import {
         ).take(20)
     }
 
-    fun searchItunes(query: String): List<ArtistHit> {
+    fun searchItunes(query: String, fast: Boolean = false): List<ArtistHit> {
         val url = "https://itunes.apple.com/search?term=${Net.enc(query)}&entity=musicArtist&limit=15"
-        val arr = JSONObject(Net.httpGet(url)).optJSONArray("results") ?: return emptyList()
+        val arr = JSONObject(Net.httpGet(url, fast = fast)).optJSONArray("results") ?: return emptyList()
         val out = mutableListOf<ArtistHit>()
         for (i in 0 until arr.length()) {
             val a = arr.getJSONObject(i)
@@ -95,9 +95,9 @@ object Import {
         return out
     }
 
-    private fun searchDeezer(query: String): List<ArtistHit> {
+    private fun searchDeezer(query: String, fast: Boolean = false): List<ArtistHit> {
         val url = "https://api.deezer.com/search/artist?q=${Net.enc(query)}&limit=10"
-        val arr = JSONObject(Net.httpGet(url)).optJSONArray("data") ?: return emptyList()
+        val arr = JSONObject(Net.httpGet(url, fast = fast)).optJSONArray("data") ?: return emptyList()
         val out = mutableListOf<ArtistHit>()
         for (i in 0 until arr.length()) {
             val a = arr.getJSONObject(i)
@@ -168,6 +168,7 @@ object Import {
                 .firstOrNull { normKey(it.name) == key }?.detail?.takeIf { it.isNotEmpty() }
         } catch (e: Exception) { null }
         val genre = Subgenre.pick(tags, broad)
+        if (genreCache.size > 256) genreCache.clear()
         genreCache[key] = (genre ?: "") to System.currentTimeMillis()
         return genre
     }
@@ -176,8 +177,75 @@ object Import {
 
     data class AlbInfo(
         val id: Long, val title: String, val year: Int,
-        val coverUrl: String, val trackCount: Int
+        val coverUrl: String, val trackCount: Int,
+        val releaseType: String = "", val secondaryTypes: String = ""
     )
+
+    /**
+     * Classificação oficial de um lançamento (MusicBrainz release-group
+     * primary/secondary type ou Deezer record_type). É isto — não o
+     * nome — que decide se entra na discografia (usuário, 2026-12-25).
+     */
+    data class ReleaseClass(
+        val title: String, val primaryType: String,
+        val secondaryTypes: String, val year: Int
+    ) {
+        val eligible: Boolean
+            get() = isEligibleRelease(title, primaryType, secondaryTypes)
+    }
+
+    /**
+     * Qual classificação oficial vale p/ este título/ano? Mesmo título
+     * pode ser estúdio E ao vivo ("Aqualung" 1971 x edição ao vivo):
+     * o ano próximo decide; sem ano próximo, o estúdio/EP vence a
+     * reedição; só especial conhecido = especial.
+     */
+    fun classificationFor(
+        title: String, year: Int, classes: List<ReleaseClass>
+    ): ReleaseClass? {
+        // "X - EP"/"X - Single" no iTunes casa com "X" no MusicBrainz
+        fun classKey(t: String): String {
+            var k = normKey(cleanAlbumTitle(t))
+            k = k.replace(Regex("""\s+(ep|single)$"""), "")
+            return k.replace(" ", "")
+        }
+        val key = classKey(title)
+        val same = classes.filter { classKey(it.title) == key }
+        if (same.isEmpty()) return null
+        fun yearDiff(c: ReleaseClass): Int =
+            if (year > 0 && c.year > 0) kotlin.math.abs(year - c.year)
+            else Int.MAX_VALUE
+        val eligibleNear = same.filter { it.eligible && yearDiff(it) <= 3 }
+        if (eligibleNear.isNotEmpty())
+            return eligibleNear.minByOrNull { yearDiff(it) }
+        val badNear = same.filter { !it.eligible && yearDiff(it) <= 3 }
+        if (badNear.isNotEmpty()) return badNear.minByOrNull { yearDiff(it) }
+        return same.firstOrNull { it.eligible } ?: same.first()
+    }
+
+    /**
+     * Filtra candidatos pela classificação oficial: só estúdio + EP
+     * oficial ficam (com o tipo gravado). Sem classificação conhecida,
+     * a heurística de nome é o reforço — single/curto fora, EP entra
+     * mesmo com poucas faixas.
+     */
+    fun classifyCandidates(
+        candidates: List<AlbInfo>, classes: List<ReleaseClass>
+    ): List<AlbInfo> = candidates.mapNotNull { cand ->
+        val cls = classificationFor(cand.title, cand.year, classes)
+        when {
+            cls != null && cls.eligible -> cand.copy(
+                releaseType = cls.primaryType,
+                secondaryTypes = cls.secondaryTypes
+            )
+            cls != null -> null // ao vivo/coletânea/single/etc. oficial
+            isNonStudio(cand.title) -> null
+            cand.trackCount in 1..2 && !isEpTitle(cand.title) -> null
+            else -> cand.copy(
+                releaseType = if (isEpTitle(cand.title)) "ep" else ""
+            )
+        }
+    }
 
     /**
      * Deduplica reedições sem fundir álbuns homônimos legítimos: mesmo
@@ -185,18 +253,23 @@ object Import {
      * distintos; reedição fica com a edição mais antiga (original).
      */
     fun dedupeAlbums(albs: List<AlbInfo>): List<AlbInfo> {
-        val out = mutableListOf<AlbInfo>()
+        // Mesmo título limpo = mesmo álbum, mesmo em reedição de outro
+        // ano com faixas bônus (era assim que Jethro Tull chegava a 52
+        // e Yes a 37: original + remaster + deluxe + remix contavam
+        // como álbuns diferentes). Fica a edição mais antiga; no mesmo
+        // ano, a com menos faixas (original, não a deluxe).
+        val byKey = LinkedHashMap<String, AlbInfo>()
         for (alb in albs) {
-            val idx = out.indexOfFirst { prev ->
-                normKey(prev.title) == normKey(alb.title) &&
-                    (prev.year == 0 || alb.year == 0 ||
-                        kotlin.math.abs(prev.year - alb.year) <= 2 ||
-                        prev.trackCount == alb.trackCount)
-            }
-            if (idx < 0) out.add(alb)
-            else if (alb.year in 1 until out[idx].year) out[idx] = alb
+            val key = albumIdentityKey(alb.title)
+            val prev = byKey[key]
+            if (prev == null) { byKey[key] = alb; continue }
+            val albYear = if (alb.year > 0) alb.year else Int.MAX_VALUE
+            val prevYear = if (prev.year > 0) prev.year else Int.MAX_VALUE
+            if (albYear < prevYear ||
+                (albYear == prevYear && alb.trackCount in 1 until prev.trackCount)
+            ) byKey[key] = alb
         }
-        return out
+        return byKey.values.toList()
     }
 
     data class ReleaseInfo(
@@ -208,8 +281,8 @@ object Import {
      * antiga e com MENOS faixas (deluxe/bootleg com faixa bônus não vence
      * e não dificulta o Disco de Ouro).
      */
-    fun chooseRelease(rels: List<ReleaseInfo>): ReleaseInfo? {
-        val usable = rels.filter { it.trackCount >= 3 }
+    fun chooseRelease(rels: List<ReleaseInfo>, minTracks: Int = 3): ReleaseInfo? {
+        val usable = rels.filter { it.trackCount >= minTracks }
         if (usable.isEmpty()) return rels.maxByOrNull { it.trackCount }
         val official = usable.filter { it.status.equals("Official", true) }
         val pool = official.ifEmpty { usable }
@@ -217,6 +290,128 @@ object Import {
             compareBy<ReleaseInfo> { it.date.ifEmpty { "9999" } }
                 .thenBy { it.trackCount }
         ).first()
+    }
+
+
+    // ---------- classificação oficial (MusicBrainz / Deezer) ----------
+
+    private val classCache = ConcurrentHashMap<String, List<ReleaseClass>>()
+
+    /** Todos os release-groups do artista no MusicBrainz, com tipo. */
+    fun musicBrainzClasses(mbid: String): List<ReleaseClass> {
+        classCache[mbid]?.let { return it }
+        val out = mutableListOf<ReleaseClass>()
+        var offset = 0
+        while (true) {
+            val url = "https://musicbrainz.org/ws/2/release-group/?artist=$mbid" +
+                "&fmt=json&limit=100&offset=$offset"
+            val root = JSONObject(Net.httpGet(url, true))
+            val arr = root.optJSONArray("release-groups") ?: break
+            for (i in 0 until arr.length()) {
+                val g = arr.getJSONObject(i)
+                val secondary = g.optJSONArray("secondary-types")
+                val secondaryStr = if (secondary == null) "" else
+                    (0 until secondary.length())
+                        .joinToString(",") { secondary.optString(it, "") }
+                out.add(
+                    ReleaseClass(
+                        cleanAlbumTitle(g.optString("title", "")),
+                        g.optString("primary-type", "").lowercase(),
+                        secondaryStr.lowercase(),
+                        g.optString("first-release-date", "").take(4)
+                            .toIntOrNull() ?: 0
+                    )
+                )
+            }
+            offset += arr.length()
+            if (arr.length() < 100 ||
+                offset >= root.optInt("release-group-count", 0)) break
+        }
+        if (classCache.size > 64) classCache.clear()
+        classCache[mbid] = out
+        return out
+    }
+
+    /** Álbuns do artista no Deezer, com record_type oficial. */
+    fun deezerClasses(deezerId: Long): List<ReleaseClass> {
+        val cacheKey = "dz:$deezerId"
+        classCache[cacheKey]?.let { return it }
+        val out = mutableListOf<ReleaseClass>()
+        var index = 0
+        while (index <= 300) {
+            val url = "https://api.deezer.com/artist/$deezerId/albums" +
+                "?limit=100&index=$index"
+            val root = JSONObject(Net.httpGet(url, fast = true))
+            val arr = root.optJSONArray("data") ?: break
+            for (i in 0 until arr.length()) {
+                val a = arr.getJSONObject(i)
+                out.add(
+                    ReleaseClass(
+                        cleanAlbumTitle(a.optString("title", "")),
+                        a.optString("record_type", "").lowercase(),
+                        "",
+                        a.optString("release_date", "").take(4)
+                            .toIntOrNull() ?: 0
+                    )
+                )
+            }
+            if (arr.length() < 100) break
+            index += 100
+        }
+        if (classCache.size > 64) classCache.clear()
+        classCache[cacheKey] = out
+        return out
+    }
+
+    /**
+     * Classificações oficiais p/ esta banda: MusicBrainz primeiro
+     * (mbid conhecido ou homônimo exato resolvido pelo cruzamento de
+     * títulos), Deezer como reserva. Vazio = nenhuma fonte respondeu
+     * (aí o nome reforça, sem inventar tipo).
+     */
+    fun officialClasses(
+        name: String, mbid: String, deezerId: Long,
+        knownTitles: List<String>
+    ): Pair<List<ReleaseClass>, String> {
+        val knownKeys = knownTitles.map { albumIdentityKey(it) }.toSet()
+        fun overlap(classes: List<ReleaseClass>): Int =
+            classes.count { albumIdentityKey(it.title) in knownKeys }
+        if (mbid.isNotEmpty()) {
+            try {
+                val classes = musicBrainzClasses(mbid)
+                if (classes.isNotEmpty()) return classes to mbid
+            } catch (e: Exception) { /* tenta Deezer */ }
+        } else {
+            try {
+                val exact = searchMusicBrainz(name)
+                    .filter { normKey(it.name) == normKey(name) && it.mbid.isNotEmpty() }
+                    .take(3)
+                var best: Pair<List<ReleaseClass>, String>? = null
+                var bestScore = -1
+                for (hit in exact) {
+                    try {
+                        val classes = musicBrainzClasses(hit.mbid)
+                        val score = overlap(classes)
+                        if (score > bestScore) {
+                            bestScore = score; best = classes to hit.mbid
+                        }
+                    } catch (e: Exception) { /* próximo homônimo */ }
+                }
+                // homônimo só entra com cruzamento de títulos (ou único)
+                if (best != null && (exact.size == 1 || bestScore >= 2))
+                    return best
+            } catch (e: Exception) { /* tenta Deezer */ }
+        }
+        try {
+            val dzId = if (deezerId > 0) deezerId else searchDeezer(name)
+                .filter { normKey(it.name) == normKey(name) && it.deezerId > 0 }
+                .singleOrNull()?.deezerId ?: 0L
+            if (dzId > 0) {
+                val classes = deezerClasses(dzId)
+                if (classes.isNotEmpty()) return classes to mbid
+            }
+        } catch (e: Exception) { /* sem classificação oficial */ }
+        return emptyList<ReleaseClass>() to mbid
     }
 
     // ---------- importação da discografia ----------
@@ -235,7 +430,7 @@ object Import {
         var band: Band? = null
         var lastErr: Exception? = null
         if (hit.itunesId > 0) {
-            try { band = importFromItunes(ctx, hit.name, hit.itunesId, progress, cancelled) }
+            try { band = importFromItunes(ctx, hit, progress, cancelled) }
             catch (e: Cancelled) { throw e }
             catch (e: Exception) { lastErr = e; band = null }
         }
@@ -252,8 +447,8 @@ object Import {
                 searchItunes(hit.name).filter { normKey(it.name) == normKey(hit.name) }
             } catch (e: Exception) { lastErr = e; emptyList() }
             if (exact.size == 1) {
-                band = importFromItunes(ctx, hit.name, exact[0].itunesId, progress, cancelled)
                 hit.itunesId = exact[0].itunesId
+                band = importFromItunes(ctx, hit, progress, cancelled)
             }
         }
         val result = band
@@ -282,35 +477,41 @@ object Import {
         return result
     }
 
-    private fun itunesAlbumCandidates(artistId: Long, name: String): List<AlbInfo> {
+    private fun itunesAlbumCandidates(artistId: Long, name: String, fast: Boolean = false): List<AlbInfo> {
         val raw = mutableListOf<AlbInfo>()
         fun collect(arr: org.json.JSONArray?) {
             if (arr == null) return
             for (i in 0 until arr.length()) {
                 val a = arr.getJSONObject(i)
                 if (a.optString("wrapperType") != "collection") continue
+                val collType = a.optString("collectionType", "")
+                if (collType.isNotEmpty() && !collType.equals("Album", true)) continue
                 // coletânea de vários artistas / álbum de outro artista fora
                 val collArtistId = a.optLong("artistId", 0)
                 if (collArtistId > 0 && collArtistId != artistId) continue
                 val collArtist = a.optString("artistName", "")
                 if (collArtist.equals("Various Artists", true)) continue
                 val rawTitle = a.optString("collectionName", "")
-                if (isNonStudio(rawTitle)) continue
+                // NÃO filtra por nome aqui: quem decide é o tipo
+                // oficial (MusicBrainz/Deezer) em classifyCandidates;
+                // o nome só reforça quando não há metadado. Filtrar
+                // aqui derrubava estúdio com nome estranho e deixava
+                // coletânea com nome inocente (Jethro Tull 46, Yes 31).
                 val title = cleanAlbumTitle(rawTitle)
-                if (title.isEmpty() || isNonStudio(title)) continue
-                if (a.optInt("trackCount", 0) < 3) continue // single/EP curto fora
+                if (title.isEmpty()) continue
+                if (a.optInt("trackCount", 0) < 1) continue
                 raw.add(
                     AlbInfo(
                         a.optLong("collectionId"), title,
                         a.optString("releaseDate", "").take(4).toIntOrNull() ?: 0,
-                        a.optString("artworkUrl100", "").replace("100x100", "600x600"),
+                        a.optString("artworkUrl100", "").replace("100x100", "1000x1000"),
                         a.optInt("trackCount")
                     )
                 )
             }
         }
         val url = "https://itunes.apple.com/lookup?id=$artistId&entity=album&limit=200"
-        val arr = JSONObject(Net.httpGet(url)).optJSONArray("results")
+        val arr = JSONObject(Net.httpGet(url, fast = fast)).optJSONArray("results")
         collect(arr)
         // lookup para em 200: se encheu, pagina pela busca filtrando o artista
         if (arr != null && arr.length() >= 200) {
@@ -319,7 +520,7 @@ object Import {
                 val searchUrl = "https://itunes.apple.com/search?term=${Net.enc(name)}" +
                     "&entity=album&limit=200&offset=$offset"
                 val page = try {
-                    JSONObject(Net.httpGet(searchUrl)).optJSONArray("results")
+                    JSONObject(Net.httpGet(searchUrl, fast = fast)).optJSONArray("results")
                 } catch (e: Exception) { null }
                 if (page == null || page.length() == 0) break
                 collect(page)
@@ -331,15 +532,27 @@ object Import {
     }
 
     private fun importFromItunes(
-        ctx: Context, name: String, artistId: Long,
+        ctx: Context, hit: ArtistHit,
         progress: (String) -> Unit, cancelled: () -> Boolean
     ): Band {
+        val name = hit.name
         val band = Band(name)
-        val albs = itunesAlbumCandidates(artistId, name)
+        val candidates = itunesAlbumCandidates(hit.itunesId, name)
+        // tipo oficial decide ANTES de baixar faixas: ao vivo/coletânea/
+        // single/remix/bootleg/box nem entram (nem gastam rede)
+        val (classes, resolvedMbid) = officialClasses(
+            name, hit.mbid, hit.deezerId, candidates.map { it.title }
+        )
+        if (hit.mbid.isEmpty()) hit.mbid = resolvedMbid
+        val albs = classifyCandidates(candidates, classes)
         for ((idx, alb) in albs.withIndex()) {
             if (cancelled()) throw Cancelled()
             progress("Álbum ${idx + 1} de ${albs.size}: ${alb.title}")
-            val album = Album(alb.title, alb.year)
+            val album = Album(
+                alb.title, alb.year,
+                releaseType = alb.releaseType,
+                secondaryTypes = alb.secondaryTypes
+            )
             try {
                 val songsUrl = "https://itunes.apple.com/lookup?id=${alb.id}&entity=song&limit=200"
                 val songs = JSONObject(Net.httpGet(songsUrl)).optJSONArray("results")
@@ -379,21 +592,22 @@ object Import {
         while (true) {
             if (cancelled()) throw Cancelled()
             val url = "https://musicbrainz.org/ws/2/release-group/?artist=$mbid" +
-                "&type=album&fmt=json&limit=100&offset=$offset"
+                "&type=album%7Cep&fmt=json&limit=100&offset=$offset"
             val root = JSONObject(Net.httpGet(url, true))
             val arr = root.optJSONArray("release-groups") ?: break
             for (i in 0 until arr.length()) groups.add(arr.getJSONObject(i))
             offset += arr.length()
             if (arr.length() < 100 || offset >= root.optInt("release-group-count", 0)) break
         }
-        // sem secondary-types = álbum de estúdio (live/compilation fora);
-        // homônimos legítimos de anos distantes não fundem
+        // type=album|ep + sem secondary-types = estúdio ou EP oficial
+        // (live/compilation/etc. fora). O tipo oficial manda: nome
+        // estranho de estúdio não derruba o álbum.
         val candidates = groups.mapNotNull { g ->
             val secondary = g.optJSONArray("secondary-types")
             if (secondary != null && secondary.length() > 0) return@mapNotNull null
-            val rawTitle = g.optString("title", "")
-            if (isNonStudio(rawTitle)) return@mapNotNull null
-            val title = cleanAlbumTitle(rawTitle)
+            val primary = g.optString("primary-type", "").lowercase()
+            if (primary != "album" && primary != "ep") return@mapNotNull null
+            val title = cleanAlbumTitle(g.optString("title", ""))
             if (title.isEmpty()) return@mapNotNull null
             val year = g.optString("first-release-date", "").take(4).toIntOrNull() ?: 0
             Triple(g, title, year)
@@ -401,9 +615,7 @@ object Import {
         val kept = mutableListOf<Triple<JSONObject, String, Int>>()
         for (cand in candidates.sortedBy { it.third }) {
             val dup = kept.any { prev ->
-                normKey(prev.second) == normKey(cand.second) &&
-                    (prev.third == 0 || cand.third == 0 ||
-                        kotlin.math.abs(prev.third - cand.third) <= 2)
+                albumIdentityKey(prev.second) == albumIdentityKey(cand.second)
             }
             if (!dup) kept.add(cand)
         }
@@ -411,7 +623,10 @@ object Import {
             if (cancelled()) throw Cancelled()
             val (g, title, year) = triple
             progress("Álbum ${idx + 1} de ${kept.size}: $title")
-            val album = Album(title, year)
+            val album = Album(
+                title, year,
+                releaseType = g.optString("primary-type", "").lowercase()
+            )
             try {
                 val relUrl = "https://musicbrainz.org/ws/2/release/?release-group=${g.optString("id")}&fmt=json&limit=25"
                 val rels = JSONObject(Net.httpGet(relUrl, true)).optJSONArray("releases")
@@ -444,7 +659,7 @@ object Import {
             } catch (e: Exception) { /* segue sem faixas */ }
             album.cover = Net.downloadImage(
                 ctx,
-                "https://coverartarchive.org/release-group/${g.optString("id")}/front-500",
+                "https://coverartarchive.org/release-group/${g.optString("id")}/front-1200",
                 "${slug(name)}__${slug(title)}.jpg"
             )
             band.albums.add(album)
@@ -461,7 +676,24 @@ object Import {
      * Cover Art Archive como último recurso. Não mexe em faixas/marcações.
      * Devolve quantas imagens entraram; lança se NENHUMA fonte respondeu.
      */
-    fun fetchMissingCovers(ctx: Context, store: Store, band: Band): Int {
+    fun fetchMissingCovers(
+        ctx: Context, store: Store, band: Band, force: Boolean = false
+    ): Int {
+        // SÓ o que falta: capas presentes = zero rede (delay v2.2.4:
+        // o botão manual reimportava as 5 bandas inteiras, ~30s).
+        val now = System.currentTimeMillis()
+        val missingAlbums = band.albums.filter { !Net.coverExists(ctx, it.cover) }
+        val photoMissing = !Net.coverExists(ctx, band.image)
+        if (missingAlbums.isEmpty() && !photoMissing) return 0
+        val eligible = missingAlbums.filter {
+            CoverPerf.shouldTry(
+                store.coverAttempts[CoverPerf.attemptKey(band.name, it.title)] ?: 0, now, force
+            )
+        }
+        val photoEligible = photoMissing && CoverPerf.shouldTry(
+            store.coverAttempts[CoverPerf.attemptKey(band.name, null)] ?: 0, now, force
+        )
+        if (eligible.isEmpty() && !photoEligible) return 0
         var changed = 0
         var sourceOk = false
         val idSuffix = if (band.itunesId > 0) "-${band.itunesId}" else ""
@@ -470,30 +702,32 @@ object Import {
             val file = Net.downloadImage(
                 ctx, url, "${slug(band.name)}$idSuffix" + "__${slug(album.title)}.jpg"
             ) ?: return
-            synchronized(store.lock) { album.cover = file }
-            changed++
+            synchronized(store.lock) {
+                album.cover = file
+                store.coverAttempts.remove(CoverPerf.attemptKey(band.name, album.title))
+            }
+            synchronized(this) { changed++ }
         }
-        // 1) iTunes: capas dos álbuns
-        try {
+        // 1) iTunes: uma chamada p/ todas as capas que faltam da banda
+        if (eligible.isNotEmpty()) try {
             val candidates: List<AlbInfo> = if (band.itunesId > 0) {
-                itunesAlbumCandidates(band.itunesId, band.name)
+                itunesAlbumCandidates(band.itunesId, band.name, fast = true)
+                    .filter { !isNonStudio(it.title) }
             } else {
-                val exact = searchItunes(band.name)
+                val exact = searchItunes(band.name, fast = true)
                     .filter { normKey(it.name) == normKey(band.name) }
                 sourceOk = true
                 when {
                     exact.size == 1 -> {
                         synchronized(store.lock) { band.itunesId = exact[0].itunesId }
-                        itunesAlbumCandidates(exact[0].itunesId, band.name)
+                        itunesAlbumCandidates(exact[0].itunesId, band.name, fast = true)
                     }
                     exact.isEmpty() -> emptyList()
                     else -> {
-                        // homônimos: vence quem tem mais álbuns em comum com
-                        // o registro, e só se vencer sozinho
                         val registered = band.albums.map { normKey(it.title) }.toSet()
                         val scored = exact.map { hit ->
                             val cands = try {
-                                itunesAlbumCandidates(hit.itunesId, band.name)
+                                itunesAlbumCandidates(hit.itunesId, band.name, fast = true)
                             } catch (e: Exception) { emptyList() }
                             hit to cands
                         }.map { (hit, cands) ->
@@ -510,72 +744,97 @@ object Import {
                 }
             }
             sourceOk = true
-            for (album in band.albums.toList()) {
-                if (Net.coverExists(ctx, album.cover)) continue
+            // downloads em paralelo com limite
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+            val jobs = eligible.mapNotNull { album ->
                 val match = candidates.firstOrNull {
-                    normKey(it.title) == normKey(album.title) &&
+                    albumIdentityKey(it.title) == albumIdentityKey(album.title) &&
                         (it.year == 0 || album.year == 0 ||
                             kotlin.math.abs(it.year - album.year) <= 2)
-                } ?: candidates.firstOrNull { normKey(it.title) == normKey(album.title) }
-                if (match != null) assignAlbumCover(album, match.coverUrl)
+                } ?: candidates.firstOrNull {
+                    albumIdentityKey(it.title) == albumIdentityKey(album.title)
+                }
+                match?.let { album to it.coverUrl }
             }
+            jobs.map { (album, url) -> pool.submit { assignAlbumCover(album, url) } }
+                .forEach { try { it.get() } catch (e: Exception) { /* segue */ } }
+            pool.shutdown()
         } catch (e: Exception) { /* tenta as outras fontes */ }
         // 2) Deezer: foto da banda
-        if (!Net.coverExists(ctx, band.image)) {
+        if (photoEligible) {
             try {
-                val dz = searchDeezer(band.name)
-                    .firstOrNull { normKey(it.name) == normKey(band.name) && it.imageUrl.isNotEmpty() }
+                val dzHits = searchDeezer(band.name, fast = true)
+                    .filter { it.imageUrl.isNotEmpty() }
+                val dz = dzHits.firstOrNull { normKey(it.name) == normKey(band.name) }
+                    ?: dzHits.filter {
+                        normKey(it.name).startsWith(normKey(band.name)) ||
+                            normKey(band.name).startsWith(normKey(it.name))
+                    }.singleOrNull()
                 sourceOk = true
                 if (dz != null) {
                     val file = Net.downloadImage(
                         ctx, dz.imageUrl, "band__${slug(band.name)}$idSuffix.jpg"
                     )
                     if (file != null) {
-                        synchronized(store.lock) { band.image = file }
-                        changed++
+                        synchronized(store.lock) {
+                            band.image = file
+                            store.coverAttempts.remove(CoverPerf.attemptKey(band.name, null))
+                        }
+                        synchronized(this) { changed++ }
                     }
                 }
             } catch (e: Exception) { /* segue */ }
         }
-        // 3) Deezer: capas que ainda faltam
-        for (album in band.albums.toList()) {
-            if (Net.coverExists(ctx, album.cover)) continue
-            try {
-                val q = Net.enc("${band.name} ${album.title}")
-                val arr = JSONObject(
-                    Net.httpGet("https://api.deezer.com/search/album?q=$q&limit=10")
-                ).optJSONArray("data")
-                sourceOk = true
-                if (arr != null) for (i in 0 until arr.length()) {
-                    val a = arr.getJSONObject(i)
-                    val artist = a.optJSONObject("artist")?.optString("name", "") ?: ""
-                    if (normKey(artist) == normKey(band.name) &&
-                        normKey(cleanAlbumTitle(a.optString("title", ""))) == normKey(album.title)
-                    ) {
-                        assignAlbumCover(
-                            album,
-                            a.optString("cover_xl", "").ifEmpty { a.optString("cover_big", "") }
-                        )
-                        break
-                    }
+        // 3) Deezer: capas que ainda faltam, em paralelo com limite
+        val stillMissing = eligible.filter { !Net.coverExists(ctx, it.cover) }
+        if (stillMissing.isNotEmpty()) {
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+            stillMissing.map { album ->
+                pool.submit {
+                    try {
+                        val q = Net.enc("${band.name} ${album.title}")
+                        val arr = JSONObject(
+                            Net.httpGet(
+                                "https://api.deezer.com/search/album?q=$q&limit=10",
+                                fast = true
+                            )
+                        ).optJSONArray("data")
+                        synchronized(this) { sourceOk = true }
+                        if (arr != null) for (i in 0 until arr.length()) {
+                            val a = arr.getJSONObject(i)
+                            val artist = a.optJSONObject("artist")?.optString("name", "") ?: ""
+                            if (normKey(artist) == normKey(band.name) &&
+                                albumIdentityKey(a.optString("title", "")) == albumIdentityKey(album.title)
+                            ) {
+                                assignAlbumCover(
+                                    album,
+                                    a.optString("cover_xl", "").ifEmpty { a.optString("cover_big", "") }
+                                )
+                                break
+                            }
+                        }
+                    } catch (e: Exception) { /* segue */ }
                 }
-            } catch (e: Exception) { /* segue */ }
+            }.forEach { try { it.get() } catch (e: Exception) { /* segue */ } }
+            pool.shutdown()
         }
-        // 4) MusicBrainz + Cover Art Archive: último recurso
-        for (album in band.albums.toList()) {
-            if (Net.coverExists(ctx, album.cover)) continue
+        // 4) MusicBrainz: último recurso, POUCOS por vez (1 req/s da
+        // fonte fazia 20 capas levarem ~30s); o resto fica p/ próxima
+        val mbTargets = eligible.filter { !Net.coverExists(ctx, it.cover) }
+            .take(CoverPerf.MAX_MUSICBRAINZ_PER_RUN)
+        for (album in mbTargets) {
             try {
                 val query = Net.enc("artist:\"${band.name}\" AND releasegroup:\"${album.title}\"")
                 val arr = JSONObject(
                     Net.httpGet(
                         "https://musicbrainz.org/ws/2/release-group/?query=$query&fmt=json&limit=5",
-                        true
+                        true, fast = true
                     )
                 ).optJSONArray("release-groups")
                 sourceOk = true
                 if (arr != null) for (i in 0 until arr.length()) {
                     val g = arr.getJSONObject(i)
-                    if (normKey(cleanAlbumTitle(g.optString("title", ""))) != normKey(album.title))
+                    if (albumIdentityKey(g.optString("title", "")) != albumIdentityKey(album.title))
                         continue
                     val credit = g.optJSONArray("artist-credit")
                     val artistOk = credit == null || (0 until credit.length()).any { j ->
@@ -585,11 +844,19 @@ object Import {
                     if (!artistOk) continue
                     assignAlbumCover(
                         album,
-                        "https://coverartarchive.org/release-group/${g.optString("id")}/front-500"
+                        "https://coverartarchive.org/release-group/${g.optString("id")}/front-1200"
                     )
                     if (Net.coverExists(ctx, album.cover)) break
                 }
             } catch (e: Exception) { /* segue */ }
+        }
+        // registra a tentativa que não achou: não repete a cada abertura
+        if (sourceOk) synchronized(store.lock) {
+            for (album in eligible)
+                if (!Net.coverExists(ctx, album.cover))
+                    store.coverAttempts[CoverPerf.attemptKey(band.name, album.title)] = now
+            if (photoEligible && !Net.coverExists(ctx, band.image))
+                store.coverAttempts[CoverPerf.attemptKey(band.name, null)] = now
         }
         if (!sourceOk && changed == 0)
             throw Exception("nenhuma fonte de capas respondeu (conexão?)")
@@ -598,7 +865,37 @@ object Import {
 
     // ---------- completude automática ----------
 
-    class AutoResult(val changed: Int, val attempted: Int, val succeeded: Int, val missingAfter: Int = 0)
+    class AutoResult(
+        val changed: Int, val attempted: Int, val succeeded: Int,
+        val missingAfter: Int = 0,
+        val specialsRemoved: Int = 0, val duplicatesMerged: Int = 0
+    )
+
+    /**
+     * Revalida os álbuns JÁ cadastrados pelo tipo oficial: grava
+     * releaseType/secondaryTypes em cada um (a limpeza do Store então
+     * tira os especiais com cópia de segurança e funde duplicadas,
+     * preservando marcações/troféus). Devolve false se nenhuma fonte
+     * de classificação respondeu — migração tenta de novo depois.
+     */
+    fun revalidateBand(store: Store, band: Band): Boolean {
+        val titles = synchronized(store.lock) { band.albums.map { it.title } }
+        val (classes, resolvedMbid) = officialClasses(
+            band.name, band.mbid, 0L, titles
+        )
+        if (classes.isEmpty()) return false
+        synchronized(store.lock) {
+            if (band.mbid.isEmpty()) band.mbid = resolvedMbid
+            for (album in band.albums) {
+                val cls = classificationFor(album.title, album.year, classes)
+                if (cls != null) {
+                    album.releaseType = cls.primaryType
+                    album.secondaryTypes = cls.secondaryTypes
+                }
+            }
+        }
+        return true
+    }
 
     private val autoRunning = AtomicBoolean(false)
 
@@ -612,67 +909,115 @@ object Import {
     fun autoComplete(ctx: Context, store: Store, force: Boolean, progress: (String) -> Unit = {}): AutoResult {
         if (!autoRunning.compareAndSet(false, true)) return AutoResult(0, 0, 0)
         try {
-            var changed = 0
-            var attempted = 0
-            var succeeded = 0
+            val changed = java.util.concurrent.atomic.AtomicInteger(0)
+            val attempted = java.util.concurrent.atomic.AtomicInteger(0)
+            val succeeded = java.util.concurrent.atomic.AtomicInteger(0)
             val bandsSnapshot = store.bands.toList()
-            for ((bandIdx, band) in bandsSnapshot.withIndex()) {
-                val partial = band.albums.isEmpty() || band.albums.any { it.tracks.isEmpty() }
+            // migração p/ regra nova (v4): revalidar TODAS as bandas
+            // pelo tipo oficial e buscar EPs que faltam (uma vez;
+            // depois marca a versão). Sem rede, tenta na próxima vez.
+            val epMigration = store.discographyVersion < 4
+            val revalidated = java.util.concurrent.atomic.AtomicInteger(0)
+            // bandas em paralelo com limite (antes: uma por vez, ~30s)
+            val bandPool = java.util.concurrent.Executors.newFixedThreadPool(
+                CoverPerf.MAX_PARALLEL_BANDS
+            )
+            val bandJobs = bandsSnapshot.withIndex().map { (bandIdx, band) ->
+              bandPool.submit {
+                val partial = epMigration || band.albums.isEmpty() ||
+                    band.albums.any { it.tracks.isEmpty() }
                 val missingCover = band.albums.any { !Net.coverExists(ctx, it.cover) } ||
                     !Net.coverExists(ctx, band.image)
-                if (!partial && !missingCover && !force) continue
-                attempted++
+                // força (botão manual) NÃO reimporta banda completa:
+                // era a causa dos ~30s percorrendo as 5 bandas mesmo
+                // com capas presentes (delay v2.2.4)
+                if (!partial && !missingCover) return@submit
+                attempted.incrementAndGet()
                 progress("Buscando capas e fotos de ${band.name}… (${bandIdx + 1}/${bandsSnapshot.size})")
-                if (!partial && missingCover) {
-                    // só faltam capas/foto (ex.: backup do Muse sem os
-                    // arquivos): busca leve nas fontes, sem reimportar tudo
+                if (!partial) {
                     try {
-                        changed += fetchMissingCovers(ctx, store, band)
-                        succeeded++
+                        changed.addAndGet(fetchMissingCovers(ctx, store, band, force = force))
+                        succeeded.incrementAndGet()
                     } catch (e: Exception) { /* avisa quem chamou */ }
-                    continue
+                    return@submit
                 }
+                // migração: tipo oficial nos álbuns já cadastrados
+                if (epMigration) {
+                    progress("Revalidando discografia de ${band.name}…")
+                    if (revalidateBand(store, band)) revalidated.incrementAndGet()
+                }
+                // banda parcial também busca capas que faltam
                 try {
-                    val hit = resolveHit(band) ?: continue
+                    changed.addAndGet(fetchMissingCovers(ctx, store, band, force = force))
+                } catch (e: Exception) { /* segue p/ completude */ }
+                try {
+                    val hit = resolveHit(band) ?: return@submit
                     val fresh = importBand(ctx, hit, {})
                     synchronized(store.lock) {
                         if (band.itunesId == 0L) band.itunesId = fresh.itunesId
                         if (band.mbid.isEmpty()) band.mbid = fresh.mbid
                         if (!Net.coverExists(ctx, band.image) && fresh.image != null) {
-                            band.image = fresh.image; changed++
+                            band.image = fresh.image; changed.incrementAndGet()
                         }
                         val newestYear = band.albums.maxOfOrNull { it.year } ?: 0
                         for (fa in fresh.albums) {
+                            if (!fa.isStudio) continue // especial nunca volta
                             val existing = band.albums.firstOrNull {
-                                normKey(it.title) == normKey(fa.title) &&
-                                    (it.year == 0 || fa.year == 0 ||
-                                        kotlin.math.abs(it.year - fa.year) <= 2)
+                                albumIdentityKey(it.title) == albumIdentityKey(fa.title)
                             }
                             if (existing != null) {
+                                if (existing.releaseType.isEmpty() &&
+                                    fa.releaseType.isNotEmpty()) {
+                                    existing.releaseType = fa.releaseType
+                                    existing.secondaryTypes = fa.secondaryTypes
+                                }
                                 if (!Net.coverExists(ctx, existing.cover) && fa.cover != null) {
-                                    existing.cover = fa.cover; changed++
+                                    existing.cover = fa.cover; changed.incrementAndGet()
                                 }
                                 if (existing.year == 0 && fa.year > 0) existing.year = fa.year
                                 if (existing.tracks.isEmpty() && fa.tracks.isNotEmpty()) {
-                                    existing.tracks.addAll(fa.tracks); changed++
+                                    existing.tracks.addAll(fa.tracks); changed.incrementAndGet()
                                 }
                             } else {
-                                val removedKey = "${normKey(band.name)}|${normKey(fa.title)}"
+                                val removedKey = "${normKey(band.name)}|${albumIdentityKey(fa.title)}"
                                 if (store.removedItems.contains(removedKey)) continue
                                 if (partial || band.albums.isEmpty() || fa.year >= newestYear) {
-                                    band.albums.add(fa); changed++
+                                    band.albums.add(fa); changed.incrementAndGet()
                                 }
                             }
                         }
                         band.albums.sortWith(compareBy({ it.year }, { it.title.lowercase() }))
                     }
-                    succeeded++
+                    succeeded.incrementAndGet()
                 } catch (e: Exception) { /* tenta de novo depois; não marca como feito */ }
+              }
+            }
+            bandJobs.forEach { try { it.get() } catch (e: Exception) { /* segue */ } }
+            bandPool.shutdown()
+            // limpeza única depois de revalidar: cópia de segurança com
+            // timestamp (nunca sobrescrita) conferida antes de remover
+            // qualquer especial/duplicada; troféus preservados
+            var specialsRemoved = 0
+            var duplicatesMerged = 0
+            if (epMigration && revalidated.get() > 0) {
+                store.cleanSpecialAlbums()
+                specialsRemoved = store.lastSpecialsRemoved
+                duplicatesMerged = store.lastDuplicatesMerged
+                if (specialsRemoved > 0 || duplicatesMerged > 0)
+                    changed.addAndGet(specialsRemoved + duplicatesMerged)
+            }
+            if (epMigration && bandsSnapshot.isNotEmpty() &&
+                revalidated.get() == bandsSnapshot.size &&
+                succeeded.get() == attempted.get()) {
+                synchronized(store.lock) { store.discographyVersion = 4 }
             }
             val missingAfter = store.bands.sumOf {
                 it.missingCoverCount { f -> Net.coverExists(ctx, f) }
             }
-            return AutoResult(changed, attempted, succeeded, missingAfter)
+            return AutoResult(
+                changed.get(), attempted.get(), succeeded.get(), missingAfter,
+                specialsRemoved, duplicatesMerged
+            )
         } finally {
             autoRunning.set(false)
         }

@@ -36,10 +36,22 @@ class Store(private val ctx: Context) {
     var lastSyncTs = 0L
     var lastFullSyncTs = 0L
     var lastAutoCompleteTs = 0L
+    /** Regra da discografia: 4 = classificação pelo tipo OFICIAL do
+     *  lançamento (MusicBrainz/Deezer), não só pelo nome (2026-12-25);
+     *  3 = estúdio + EPs oficiais e duplicadas fundidas.
+     *  Abaixo de 4, a completude revalida as bandas já registradas
+     *  uma vez (com cópia de segurança) e limpa tentativas de capa. */
+    var discographyVersion = 0
     var statsJson = ""
+    /** Última tentativa de capa que falhou, por banda|álbum (CoverPerf). */
+    val coverAttempts: MutableMap<String, Long> = ConcurrentHashMap()
 
     /** Aviso de recuperação/corrupção para a tela mostrar uma vez. */
     @Volatile var loadWarning: String? = null
+    /** Especiais removidos na última limpeza (0 = nenhum). */
+    @Volatile var lastSpecialsRemoved = 0
+    /** Edições duplicadas fundidas na última limpeza. */
+    @Volatile var lastDuplicatesMerged = 0
     @Volatile var lastSaveError: String? = null
 
     /** Trava compartilhada: sincronização/importação/tela não mutam ao mesmo tempo. */
@@ -65,6 +77,22 @@ class Store(private val ctx: Context) {
         if (!f.exists()) { started = false; return }
         try {
             apply(JSONObject(String(f.readBytes(), StandardCharsets.UTF_8)))
+            if (lastSpecialsRemoved > 0 || lastDuplicatesMerged > 0) {
+                // persiste a limpeza; save() guarda o arquivo anterior
+                // (com os especiais) no .bak, além da cópia da limpeza
+                save()
+                loadWarning = buildString {
+                    if (lastSpecialsRemoved > 0) append(
+                        "$lastSpecialsRemoved álbum(ns) especial(is) saiu(ram) do registro")
+                    if (lastDuplicatesMerged > 0) {
+                        if (isNotEmpty()) append("; ")
+                        append("$lastDuplicatesMerged edição(ões) duplicada(s) foi(ram) fundida(s), " +
+                            "sem perder marcações")
+                    }
+                    append(" — só álbuns de estúdio e EPs oficiais aparecem e contam. " +
+                        "Cópia de segurança guardada no aparelho.")
+                }
+            }
             return
         } catch (e: Exception) {
             Log.w("ZeraDisco", "registro.json inválido, tentando .bak", e)
@@ -128,8 +156,22 @@ class Store(private val ctx: Context) {
             lastSyncTs = root.optLong("lastSyncTs", 0)
             lastFullSyncTs = root.optLong("lastFullSyncTs", 0)
             lastAutoCompleteTs = root.optLong("lastAutoCompleteTs", 0)
+            discographyVersion = root.optInt("discographyVersion", 0)
             statsJson = root.optString("statsJson", "")
-            removedItems.clear(); removedItems.addAll(parseStringSet(root.optJSONArray("removedItems")))
+            coverAttempts.clear()
+            root.optJSONObject("coverAttempts")?.let { obj ->
+                for (k in obj.keys()) coverAttempts[k] = obj.optLong(k, 0)
+            }
+            // filtro/capas novos: falha antiga não bloqueia a nova busca
+            if (discographyVersion < 4) coverAttempts.clear()
+            removedItems.clear()
+            // chave antiga tinha espaços no título; identidade nova não
+            removedItems.addAll(parseStringSet(root.optJSONArray("removedItems"))
+                .map { item ->
+                    val parts = item.split("|", limit = 2)
+                    if (parts.size == 2) "${parts[0]}|${parts[1].replace(" ", "")}"
+                    else item
+                })
             ignoredArtists.clear(); ignoredArtists.addAll(parseStringSet(root.optJSONArray("ignoredArtists")))
             bands.clear(); bands.addAll(newBands)
             detected.clear(); detected.addAll(newDetected)
@@ -149,12 +191,137 @@ class Store(private val ctx: Context) {
                 }
             }
         }
+        cleanSpecialAlbums()
         migrateTrophies()
+    }
+
+    /**
+     * Limpeza segura de especiais já registrados (usuário, 2026-12-24:
+     * especiais nem aparecem no registro). Antes de remover, grava
+     * cópia de segurança interna com o registro INTEIRO (incl. os
+     * especiais e suas marcações); se a cópia falhar, NADA é removido.
+     * Álbuns de estúdio e suas marcações não são tocados. Removidos
+     * entram em removedItems p/ a completude nunca trazê-los de volta.
+     * Devolve quantos saíram.
+     */
+    fun cleanSpecialAlbums(): Int {
+        synchronized(lock) {
+            // especial com Disco de Ouro já ganho NÃO some (conquista
+            // preservada): fica fora do denominador/exibição da
+            // discografia, mas o troféu continua em Conquistas
+            val specials = bands.flatMap { b ->
+                b.albums.filter { !it.isStudio && !it.hasGold }.map { b to it }
+            }
+            val duplicateGroups = bands.map { band ->
+                band to band.albums.filter { it.isStudio }
+                    .groupBy { albumIdentityKey(it.title) }
+                    .values.filter { group ->
+                        group.size > 1 && group.zipWithNext().any { (a, b) ->
+                            sameAlbumEdition(a, b)
+                        }
+                    }
+            }.filter { it.second.isNotEmpty() }
+            lastSpecialsRemoved = 0
+            lastDuplicatesMerged = 0
+            if (specials.isEmpty() && duplicateGroups.isEmpty()) return 0
+            // cópia com carimbo de tempo, nunca sobrescrita, relida e
+            // conferida antes de remover qualquer coisa
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT)
+                .format(java.util.Date())
+            val safety = File(ctx.filesDir, "backup-antes-limpeza-$stamp.json")
+            try {
+                val json = toJson().toString()
+                FileOutputStream(safety).use { out ->
+                    out.write(json.toByteArray(StandardCharsets.UTF_8))
+                    out.flush(); out.fd.sync()
+                }
+                val reread = JSONObject(safety.readText(StandardCharsets.UTF_8))
+                check(reread.optJSONArray("bands")?.length() == bands.size) {
+                    "cópia não confere"
+                }
+            } catch (e: Exception) {
+                Log.w("ZeraDisco", "limpeza de especiais adiada: cópia falhou", e)
+                return 0
+            }
+            for ((band, album) in specials) {
+                band.albums.remove(album)
+                removedItems.add("${normKey(band.name)}|${albumIdentityKey(album.title)}")
+            }
+            lastSpecialsRemoved = specials.size
+            // Edições do mesmo álbum (remaster/deluxe/remix/reedição de
+            // outro ano) viram UMA, fundindo marcações: faixa ouvida em
+            // qualquer edição continua ouvida; troféu/capa preservados.
+            // Homônimos legítimos (faixas quase sem sobreposição) ficam.
+            for ((band, groups) in duplicateGroups) {
+                for (group in groups) {
+                    val ordered = group.sortedWith(
+                        compareBy<Album> { if (it.year > 0) it.year else Int.MAX_VALUE }
+                            .thenBy { it.tracks.size }
+                    )
+                    val keep = ordered.first()
+                    for (other in ordered.drop(1)) {
+                        if (!sameAlbumEdition(keep, other)) continue
+                        mergeAlbumInto(keep, other)
+                        band.albums.remove(other)
+                        lastDuplicatesMerged++
+                    }
+                }
+            }
+            for (band in bands) band.albums.sortWith(
+                compareBy({ it.year }, { it.title.lowercase() })
+            )
+            return specials.size + lastDuplicatesMerged
+        }
+    }
+
+    /** Mesmo álbum em outra edição? Sobreposição de faixas decide;
+     *  álbum sem faixas ou anos próximos também fundem. */
+    private fun sameAlbumEdition(a: Album, b: Album): Boolean {
+        if (albumIdentityKey(a.title) != albumIdentityKey(b.title)) return false
+        if (a.tracks.isEmpty() || b.tracks.isEmpty()) return true
+        val ka = a.tracks.map { trackKey(it.title) }.toSet()
+        val kb = b.tracks.map { trackKey(it.title) }.toSet()
+        val overlap = ka.intersect(kb).size
+        val smaller = minOf(ka.size, kb.size).coerceAtLeast(1)
+        if (overlap * 2 >= smaller) return true
+        return a.year > 0 && b.year > 0 && kotlin.math.abs(a.year - b.year) <= 2 &&
+            overlap > 0
+    }
+
+    private fun mergeAlbumInto(keep: Album, other: Album) {
+        if (keep.releaseType.isEmpty()) {
+            keep.releaseType = other.releaseType
+            keep.secondaryTypes = other.secondaryTypes
+        }
+        if (keep.year == 0 || (other.year in 1 until keep.year)) keep.year = other.year
+        if (keep.cover.isNullOrEmpty()) keep.cover = other.cover
+        val keepTrophy = keep.trophyAt
+        val otherTrophy = other.trophyAt
+        keep.trophyAt = when {
+            keepTrophy.isNullOrEmpty() -> otherTrophy ?: keepTrophy
+            otherTrophy.isNullOrEmpty() -> keepTrophy
+            else -> minOf(keepTrophy, otherTrophy)
+        }
+        val keepWasEmpty = keep.tracks.isEmpty()
+        val byKey = keep.tracks.associateBy { trackKey(it.title) }
+        for (t in other.tracks) {
+            val existing = byKey[trackKey(t.title)]
+            if (existing == null) {
+                // faixa só da edição deluxe (bônus/live/demo) NÃO entra
+                // no denominador; marcação fica na cópia de segurança.
+                // Só entra se o álbum mantido não tinha faixa nenhuma.
+                if (keepWasEmpty) keep.tracks.add(Track(t.title, t.heard, t.manualOff))
+            } else {
+                if (t.heard) { existing.heard = true; existing.manualOff = false }
+                else if (!existing.heard && t.manualOff) existing.manualOff = true
+            }
+        }
     }
 
     private fun migrateTrophies() {
         for (b in bands) {
-            for (a in b.albums) if (a.complete && a.trophyAt == null) a.trophyAt = ""
+            // troféu novo só p/ estúdio/EP; Ouro já ganho é preservado
+            for (a in b.studioAlbums) if (a.complete && a.trophyAt == null) a.trophyAt = ""
             if (b.complete && b.trophyAt == null) b.trophyAt = ""
         }
     }
@@ -169,14 +336,18 @@ class Store(private val ctx: Context) {
             streamingService = "archivetune"; autoSync = true
             lastSync = ""; lastSyncError = ""
             lastSyncTs = 0; lastFullSyncTs = 0; lastAutoCompleteTs = 0
+            discographyVersion = 4
             statsJson = ""
+            coverAttempts.clear()
         }
         try { File(ctx.filesDir, "covers").deleteRecursively() } catch (e: Exception) { /* ok */ }
         try { bakFile().delete() } catch (e: Exception) { /* ok */ }
         save()
     }
 
-    fun toJson(): JSONObject {
+    fun toJson(): JSONObject = synchronized(lock) { toJsonLocked() }
+
+    private fun toJsonLocked(): JSONObject {
         val root = JSONObject()
         root.put("app", "zeradisco")
         root.put("version", FORMAT_VERSION)
@@ -191,7 +362,9 @@ class Store(private val ctx: Context) {
         root.put("lastSyncTs", lastSyncTs)
         root.put("lastFullSyncTs", lastFullSyncTs)
         root.put("lastAutoCompleteTs", lastAutoCompleteTs)
+        root.put("discographyVersion", discographyVersion)
         root.put("statsJson", statsJson)
+        root.put("coverAttempts", JSONObject(coverAttempts as Map<*, *>))
         root.put("removedItems", JSONArray(removedItems.toList()))
         root.put("ignoredArtists", JSONArray(ignoredArtists.toList()))
         val det = JSONArray()
@@ -216,6 +389,8 @@ class Store(private val ctx: Context) {
                 ao.put("title", al.title); ao.put("year", al.year)
                 ao.put("cover", al.cover ?: JSONObject.NULL)
                 ao.put("trophyAt", al.trophyAt ?: JSONObject.NULL)
+                ao.put("releaseType", al.releaseType)
+                ao.put("secondaryTypes", al.secondaryTypes)
                 val tracks = JSONArray()
                 for (t in al.tracks) {
                     val to = JSONObject()
@@ -347,7 +522,11 @@ class Store(private val ctx: Context) {
                             title = title,
                             year = year,
                             cover = fileNameValue(ao, "cover"),
-                            trophyAt = trophyValue(ao)
+                            trophyAt = trophyValue(ao),
+                            releaseType = ao.optString("releaseType", "")
+                                .take(32),
+                            secondaryTypes = ao.optString("secondaryTypes", "")
+                                .take(128)
                         )
                         val tracks = ao.opt("tracks")
                         require(tracks == null || tracks is JSONArray) {

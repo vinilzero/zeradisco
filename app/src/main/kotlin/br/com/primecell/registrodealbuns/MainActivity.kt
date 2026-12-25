@@ -46,7 +46,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * ZeraDisco 2.2.2 — reescrito do zero em Kotlin.
+ * ZeraDisco 2.4.0 — reescrito do zero em Kotlin.
  * Registro nasce vazio: o usuário adiciona/seleciona os artistas manualmente.
  * Menu inferior fixo: Início | Bandas | Conquistas | Perfil.
  * Topo: só logo/nome + engrenagem. Descobertas é seção do Início.
@@ -75,6 +75,26 @@ class MainActivity : Activity() {
     private val menuCells = mutableListOf<Pair<IconView, TextView>>()
     private val settingsDrafts = HashMap<String, String>()
     private var settingsDraftDirty = false
+    // páginas preguiçosas + reuso: trocar/voltar de aba não reconstrói
+    // as 4 páginas (97 álbuns) toda vez (delay v2.2.4)
+    private var dataDirty = true
+    private val dirtyPages = BooleanArray(4) { true }
+    private var lastMenuSelected = -1
+    @Volatile private var destroyed = false
+
+    /** runOnUiThread seguro: thread de fundo não toca tela morta. */
+    private fun postUi(block: () -> Unit) {
+        if (destroyed || isFinishing) return
+        runOnUiThread { if (!destroyed && !isFinishing) block() }
+    }
+
+    private fun markAllPagesDirty() {
+        dataDirty = true
+        for (i in dirtyPages.indices) dirtyPages[i] = true
+    }
+    private var cachedPager: TabPagerView? = null
+    private val pageHolders = mutableListOf<FrameLayout>()
+    private val builtPages = BooleanArray(4)
 
     private fun watchDraft(input: EditText, key: String) {
         input.addTextChangedListener(object : TextWatcher {
@@ -96,7 +116,7 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        const val VERSION = "2.2.2"
+        const val VERSION = "2.4.0"
         const val REQ_EXPORT = 41
         const val REQ_IMPORT = 42
     }
@@ -131,6 +151,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        destroyed = true
         autoHandler.removeCallbacks(autoRunnable)
         super.onDestroy()
     }
@@ -163,7 +184,7 @@ class MainActivity : Activity() {
             screen == 2 && curBand in store.bands.indices &&
                 curAlbum in store.bands[curBand].albums.indices -> showTracks(curBand, curAlbum)
             screen == 4 -> showSettings()
-            else -> showMain(mainTab, rebuild = true)
+            else -> showMain(mainTab, rebuild = dataDirty)
         }
         backNav = false
     }
@@ -191,7 +212,9 @@ class MainActivity : Activity() {
         TextView(this).apply {
             text = s; textSize = size.toFloat(); setTextColor(color)
             if (bold) typeface = Typeface.DEFAULT_BOLD
-            ellipsize = TextUtils.TruncateAt.END
+            setLineSpacing(0f, 1.08f)
+            // sem ellipsize global: parágrafo quebra linha; corte só
+            // onde maxLines é intencional (com reticências visíveis)
         }
 
     private fun ripple(): android.graphics.drawable.Drawable? {
@@ -243,7 +266,7 @@ class MainActivity : Activity() {
                 intArrayOf(Palette.CARD2, Color.parseColor("#180B38")),
                 VisualDesign.BUTTON_RADIUS_DP, Palette.BORDER
             )
-        elevation = dp(4).toFloat()
+        elevation = 0f
         foreground = ripple()
         val lp = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(52)
@@ -291,7 +314,10 @@ class MainActivity : Activity() {
     private fun card(gold: Boolean = false): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         background = cardBg(gold)
-        elevation = dp(6).toFloat()
+        // elevation 0 dentro da rolagem: mistura de elevations fazia
+        // card passar por cima do vizinho ao rolar (v2.3.0)
+        elevation = 0f
+        clipChildren = true
         setPadding(dp(16), dp(15), dp(16), dp(15))
         val lp = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -309,6 +335,7 @@ class MainActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
             })
             addView(text(title, VisualDesign.SECTION_SP, Palette.TEXT, true).apply {
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
                 setPadding(dp(8), 0, 0, 0)
                 layoutParams = LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
@@ -330,7 +357,7 @@ class MainActivity : Activity() {
                 rightMargin = dp(12)
             }
             background = gradientBg(intArrayOf(Palette.CARD2, Color.parseColor("#120A24")), if (round) sizeDp / 2 else 14, if (round) Palette.GOLD_DARK else Palette.BORDER)
-            elevation = dp(4).toFloat()
+            elevation = 0f
             clipToOutline = true
             contentDescription = label
         }
@@ -353,12 +380,33 @@ class MainActivity : Activity() {
     }
 
     private fun bandAvatar(band: Band, sizeDp: Int): View =
-        coverView(band.image, band.name, sizeDp, round = true)
+        coverView(bandImageFile(band), band.name, sizeDp, round = true)
+
+    /**
+     * Arquivo de imagem que EXISTE no aparelho. Nome guardado sem o
+     * arquivo (backup importado) não pode bloquear a reserva: era
+     * assim que um Disco de Ouro recente ficava sem capa mesmo com a
+     * foto da banda presente (usuário, 2026-12-25).
+     */
+    private fun existingFile(name: String?): String? =
+        name?.takeIf { Net.coverExists(this, it) }
+
+    /** Foto da banda ou primeira capa que existe (Platina/avatar). */
+    private fun bandImageFile(band: Band): String? =
+        existingFile(band.image)
+            ?: band.studioAlbums.firstNotNullOfOrNull { existingFile(it.cover) }
+            ?: band.albums.firstNotNullOfOrNull { existingFile(it.cover) }
+
+    /** Capa do álbum que existe, ou a imagem da banda como reserva. */
+    private fun albumCoverFile(band: Band, album: Album): String? =
+        existingFile(album.cover) ?: bandImageFile(band)
 
     private fun scrollPage(key: String, content: LinearLayout): ScrollView {
         val sv = ScrollView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             isFillViewport = true
+            clipChildren = true
+            clipToPadding = true
             addView(content)
         }
         // guarda/restaura a posição: reconstruir a tela não joga p/ o topo
@@ -385,7 +433,10 @@ class MainActivity : Activity() {
     private fun rootLayout(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setBackgroundColor(Color.TRANSPARENT)
-        setPadding(dp(16), dp(8), dp(16), dp(24))
+        setPadding(dp(16), dp(8), dp(16), dp(40))
+        // nenhum card desenha fora do seu lugar na rolagem
+        clipChildren = true
+        clipToPadding = true
     }
 
     private fun header(): LinearLayout = LinearLayout(this).apply {
@@ -499,7 +550,12 @@ class MainActivity : Activity() {
         ))
         // posição inicial do indicador assim que a barra tem largura
         bar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            updateMenuIndicator(mainTab.toFloat())
+            lastMenuSelected = -1
+            updateMenuIndicator(
+                pager?.let {
+                    if (it.width > 0) pagerPosition(it.scrollX, it.width) else mainTab.toFloat()
+                } ?: mainTab.toFloat()
+            )
         }
         outer.addView(bar, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(MainLayout.MENU_BAR_DP), Gravity.BOTTOM
@@ -521,6 +577,8 @@ class MainActivity : Activity() {
         }
         indicator.translationX = position.coerceIn(0f, (menuCells.size - 1).toFloat()) * cellWidth
         val selected = kotlin.math.round(position).toInt().coerceIn(0, menuCells.size - 1)
+        if (selected == lastMenuSelected && screen == 0) return
+        lastMenuSelected = selected
         menuCells.forEachIndexed { idx, (iconView, labelView) ->
             val on = screen == 0 && idx == selected
             iconView.color = if (on) Palette.GOLD else Palette.MUTED
@@ -537,7 +595,10 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.TRANSPARENT)
         }
         root.addView(header(), LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(MainLayout.HEADER_DP)
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            maxOf(dp(MainLayout.HEADER_DP),
+                (MainLayout.HEADER_DP * resources.configuration.fontScale).toInt()
+                    .let { dp(it) })
         ))
         root.addView(content, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
@@ -555,10 +616,19 @@ class MainActivity : Activity() {
         ))
         setContentView(shell)
         if (mainPager != null) {
-            mainPager.onPageScrolled = { position -> updateMenuIndicator(position) }
+            mainPager.onPageScrolled = { position ->
+                // NUNCA construir página no meio do deslize (engasgo e
+                // tela pipocando montada): só o indicador acompanha
+                updateMenuIndicator(position)
+            }
             mainPager.onPageSelected = { page ->
+                ensurePageBuilt(page)
                 mainTab = page
                 updateMenuIndicator(page.toFloat())
+                // vizinhas depois de assentar, p/ o próximo deslize
+                mainPager.post {
+                    ensurePageBuilt(page - 1); ensurePageBuilt(page + 1)
+                }
                 // Perfil busca estatísticas ao ENTRAR na aba (deslize ou menu)
                 if (page == 3) fetchStatsAsync(force = false)
             }
@@ -629,32 +699,94 @@ class MainActivity : Activity() {
      * as páginas (dados novos: sync, refresh, voltar de outra tela);
      * sem ele, já estando nas abas, só desliza até a aba pedida.
      */
+    private fun buildPageContent(tab: Int): LinearLayout = when (tab) {
+        1 -> buildBandsPage()
+        2 -> buildTrophiesPage()
+        3 -> buildProfilePage()
+        else -> buildHomePage()
+    }
+
+    /** Constrói a página só quando ela (ou a vizinha) vai aparecer. */
+    private fun ensurePageBuilt(tab: Int) {
+        if (tab !in 0..3 || pageHolders.size != 4) return
+        if (builtPages[tab] && !dirtyPages[tab]) return
+        builtPages[tab] = true
+        dirtyPages[tab] = false
+        pageHolders[tab].removeAllViews()
+        pageHolders[tab].addView(
+            scrollPage("main$tab", buildPageContent(tab)),
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+    }
+
     private fun showMain(tab: Int, rebuild: Boolean = false) {
         val target = tab.coerceIn(0, 3)
         val existing = pager
-        if (!rebuild && screen == 0 && existing != null && existing.isAttachedToWindow) {
+        if (screen == 0 && existing != null && existing.isAttachedToWindow) {
+            // já nas abas: menu vai DIRETO à aba; dados novos só
+            // invalidam páginas (sem reconstruir pager/header/menu)
             enterScreen(0, -1, -1)
             mainTab = target
+            if (rebuild || dataDirty) {
+                for (i in dirtyPages.indices) dirtyPages[i] = true
+                dataDirty = false
+            }
+            ensurePageBuilt(target)
             existing.goToPage(target, animate = true)
+            existing.post {
+                ensurePageBuilt(target - 1); ensurePageBuilt(target + 1)
+            }
+            if (target == 3) fetchStatsAsync(force = false)
             return
         }
         enterScreen(0, -1, -1)
         mainTab = target
-        val pages = listOf(
-            scrollPage("main0", buildHomePage()),
-            scrollPage("main1", buildBandsPage()),
-            scrollPage("main2", buildTrophiesPage()),
-            scrollPage("main3", buildProfilePage())
-        )
-        val newPager = TabPagerView(this)
-        newPager.setPages(pages, target)
-        setPage(newPager, newPager)
-        // Perfil busca estatísticas ao ENTRAR na aba (não ao reconstruir a
-        // página — reconstruir disparava busca de novo em loop)
+        val cached = cachedPager
+        if (cached != null && pageHolders.size == 4 && (rebuild || dataDirty)) {
+            // dados mudaram: invalida páginas, reusa pager/header/menu
+            // (reconstruir tudo a cada save travava a troca de aba)
+            for (i in dirtyPages.indices) dirtyPages[i] = true
+            dataDirty = false
+            (cached.parent as? ViewGroup)?.removeView(cached)
+            ensurePageBuilt(target)
+            cached.setPages(pageHolders, target)
+            setPage(cached, cached)
+            cached.post {
+                ensurePageBuilt(target - 1); ensurePageBuilt(target + 1)
+            }
+        } else if (!rebuild && !dataDirty && cached != null && pageHolders.size == 4) {
+            // volta de álbuns/configurações: reusa o pager pronto
+            (cached.parent as? ViewGroup)?.removeView(cached)
+            ensurePageBuilt(target)
+            cached.setPages(pageHolders, target)
+            setPage(cached, cached)
+        } else {
+            dataDirty = false
+            pageHolders.clear()
+            for (i in 0..3) {
+                builtPages[i] = false
+                dirtyPages[i] = true
+                pageHolders.add(FrameLayout(this).apply {
+                    clipChildren = true; clipToPadding = true
+                })
+            }
+            ensurePageBuilt(target)
+            val newPager = TabPagerView(this)
+            cachedPager = newPager
+            newPager.setPages(pageHolders, target)
+            setPage(newPager, newPager)
+            // vizinhas depois do primeiro quadro, sem travar a troca
+            newPager.post {
+                ensurePageBuilt(target - 1); ensurePageBuilt(target + 1)
+            }
+        }
         if (target == 3) fetchStatsAsync(force = false)
     }
 
     private fun saveOrWarn(): Boolean {
+        markAllPagesDirty()
         val ok = store.save()
         if (!ok) toast("Não consegui salvar o registro: ${store.lastSaveError ?: "erro"}")
         return ok
@@ -662,7 +794,7 @@ class MainActivity : Activity() {
 
     private fun nextTrophy(): Pair<Band, Album>? =
         store.bands.flatMap { b -> b.albums.map { b to it } }
-            .filter { !it.second.complete && it.second.tracks.isNotEmpty() }
+            .filter { it.second.isStudio && !it.second.complete && it.second.tracks.isNotEmpty() }
             .maxWithOrNull(
                 compareBy<Pair<Band, Album>> { it.second.pct }
                     .thenBy { -(it.second.tracks.size - it.second.heardCount) }
@@ -715,8 +847,10 @@ class MainActivity : Activity() {
             ).apply { setPadding(0, dp(4), 0, 0) })
         }
         heroRow.addView(heroCol)
+        val ringDp = if (resources.configuration.screenWidthDp in 1..359) 88
+            else VisualDesign.RING_DP
         heroRow.addView(RingView(this, pct).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(VisualDesign.RING_DP), dp(VisualDesign.RING_DP))
+            layoutParams = LinearLayout.LayoutParams(dp(ringDp), dp(ringDp))
         })
         hero.addView(heroRow)
         root.addView(hero)
@@ -730,7 +864,7 @@ class MainActivity : Activity() {
 
         // Continue de onde parou: álbum em andamento mais avançado
         val cont = store.bands.flatMap { b -> b.albums.map { b to it } }
-            .filter { it.second.heardCount in 1 until it.second.tracks.size }
+            .filter { it.second.isStudio && it.second.heardCount in 1 until it.second.tracks.size }
             .maxByOrNull { it.second.pct }
         if (cont != null) {
             val (band, album) = cont
@@ -739,7 +873,7 @@ class MainActivity : Activity() {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             }
-            row.addView(coverView(album.cover, album.title, 64))
+            row.addView(coverView(albumCoverFile(band, album), album.title, 64))
             val col = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -764,7 +898,7 @@ class MainActivity : Activity() {
         }
 
         // Sala de Troféus resumida
-        val platinas = store.bands.filter { it.earned }
+        val platinas = store.bands.filter { it.hasPlatina }
         val golds = store.bands.sumOf { it.goldCount }
         root.addView(sectionTitle("trophy", "Sala de Troféus", "Ver todos ›") { showMain(2) })
         val trophyCard = card(gold = platinas.isNotEmpty())
@@ -780,9 +914,9 @@ class MainActivity : Activity() {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     setPadding(0, dp(4), 0, dp(4))
                 }
-                row.addView(MedalView(this, Net.coverBitmap(this, b.image)).apply {
+                row.addView(MedalView(this, null, bandImageFile(b), showName = false).apply {
                     layoutParams = LinearLayout.LayoutParams(
-                        dp(VisualDesign.MEDAL_HOME_DP), dp(112)
+                        dp(VisualDesign.MEDAL_HOME_DP), dp(116)
                     ).apply { rightMargin = dp(10) }
                 })
                 val col = LinearLayout(this).apply {
@@ -796,8 +930,12 @@ class MainActivity : Activity() {
                     setPadding(0, dp(6), 0, 0); maxLines = 2
                 })
                 col.addView(text(
-                    "Conquistada" + if (!b.trophyAt.isNullOrEmpty())
-                        " em ${isoToBr(b.trophyAt)}" else " · discografia completa!",
+                    buildString {
+                        append("Conquistada")
+                        if (!b.trophyAt.isNullOrEmpty()) append(" em ${isoToBr(b.trophyAt)}")
+                        if (!b.complete) append(" · Platina preservada · faltam EPs p/ completar de novo (${b.pct}%)")
+                        else append(" · discografia completa!")
+                    },
                     13, Palette.MUTED
                 ))
                 col.addView(outlineButton("⤴  Compartilhar conquista").apply {
@@ -824,7 +962,7 @@ class MainActivity : Activity() {
             val nr = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             }
-            nr.addView(coverView(nextTrophy.second.cover, nextTrophy.second.title, 62))
+            nr.addView(coverView(albumCoverFile(nextTrophy.first, nextTrophy.second), nextTrophy.second.title, 62))
             val ncol = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(
@@ -832,9 +970,11 @@ class MainActivity : Activity() {
                 )
             }
             ncol.addView(text(
-                "${nextTrophy.second.title} — ${nextTrophy.first.name}",
-                16, Palette.TEXT, true
-            ).apply { maxLines = 2 })
+                nextTrophy.second.title, 16, Palette.TEXT, true
+            ).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+            ncol.addView(text(
+                nextTrophy.first.name, 13, Palette.MUTED
+            ).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
             ncol.addView(text(
                 "Faltam ${nextTrophy.second.tracks.size - nextTrophy.second.heardCount} " +
                     "faixas para o Disco de Ouro",
@@ -842,7 +982,7 @@ class MainActivity : Activity() {
             ))
             nr.addView(ncol)
             nr.addView(IconView(this, "chevron-right", Palette.MUTED).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(44), dp(26))
+                layoutParams = LinearLayout.LayoutParams(dp(24), dp(26))
             })
             nc.addView(nr)
             nc.addView(BarView(this, nextTrophy.second.pct, Palette.GOLD).apply {
@@ -982,19 +1122,19 @@ class MainActivity : Activity() {
             nameRow.addView(text("${band.pct}%", 16,
                 if (band.pct == 100) Palette.GOLD else Palette.BLUE, true))
             col.addView(nameRow)
-            val nextAlbum = band.albums.firstOrNull { !it.complete }
+            val nextAlbum = band.studioAlbums.firstOrNull { !it.complete }
             val nextTrack = nextAlbum?.tracks?.firstOrNull { !it.heard }
             if (nextAlbum != null && nextTrack != null) col.addView(text(
                 "Próxima: ${nextTrack.title} — ${nextAlbum.title}",
                 13, Palette.MUTED
             ).apply { maxLines = 1 })
             col.addView(text(
-                "${band.heardTracks} de ${band.totalTracks} faixas · ${band.albums.size} álbuns",
+                "${band.heardTracks} de ${band.totalTracks} faixas · ${band.studioAlbums.size} álbuns",
                 13, Palette.MUTED
             ))
             // conquistas resumidas do artista
             val wins = buildString {
-                if (band.earned) append("Platina · ")
+                if (band.hasPlatina) append("Platina · ")
                 if (band.goldCount > 0) append("${band.goldCount} Disco(s) de Ouro")
             }.trim().removeSuffix("·").trim()
             if (wins.isNotEmpty()) col.addView(text(wins, 13, Palette.GOLD))
@@ -1050,12 +1190,16 @@ class MainActivity : Activity() {
         val hcol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         hcol.addView(text("${band.pct}% da discografia", 17, Palette.TEXT, true))
         hcol.addView(text(
-            "${band.heardTracks} de ${band.totalTracks} faixas · ${band.albums.size} álbuns",
+            "${band.heardTracks} de ${band.totalTracks} faixas · ${band.studioAlbums.size} álbuns",
             13, Palette.MUTED
         ))
-        if (band.earned) hcol.addView(text(
-            "Platina conquistada" + if (!band.trophyAt.isNullOrEmpty())
-                " em ${isoToBr(band.trophyAt)}" else "", 13, Palette.GOLD))
+        if (band.hasPlatina) hcol.addView(text(
+            buildString {
+                append("Platina conquistada")
+                if (!band.trophyAt.isNullOrEmpty()) append(" em ${isoToBr(band.trophyAt)}")
+                if (!band.complete) append(" · Platina preservada · EPs novos p/ completar de novo")
+            },
+            13, Palette.GOLD))
         hr.addView(hcol)
         head.addView(hr)
         head.addView(BarView(this, band.pct,
@@ -1067,7 +1211,7 @@ class MainActivity : Activity() {
         headFrame.addView(head)
         root.addView(headFrame)
 
-        if (band.albums.isEmpty()) {
+        if (band.studioAlbums.isEmpty()) {
             val c = card()
             c.addView(text(
                 "Discografia ainda não carregada. Conecte-se à internet e toque " +
@@ -1079,12 +1223,15 @@ class MainActivity : Activity() {
             })
             root.addView(c)
         }
-        band.albums.forEachIndexed { aIdx, album ->
+        // discografia exibida: só álbuns de estúdio + EPs oficiais
+        // (especial não aparece; Ouro já ganho fica em Conquistas)
+        band.albums.withIndex().filter { it.value.isStudio }
+            .forEach { (aIdx, album) ->
             val c = card()
             val r = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             }
-            r.addView(coverView(album.cover, album.title, 60))
+            r.addView(coverView(albumCoverFile(band, album), album.title, 60))
             val col = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -1095,11 +1242,12 @@ class MainActivity : Activity() {
                     "${album.heardCount}/${album.tracks.size} faixas",
                 13, Palette.MUTED
             ))
-            if (album.earned) col.addView(text("Disco de Ouro", 13, Palette.GOLD))
+            if (album.hasGold) col.addView(text("Disco de Ouro", 13, Palette.GOLD))
             r.addView(col)
-            if (album.earned) {
-                r.addView(TrophyIconView(this, false).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+            if (album.hasGold) {
+                r.addView(TrophyIconView(this, false,
+                    null, existingFile(album.cover), bandImageFile(band)).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(40), dp(48))
                 })
             }
             r.addView(text("${album.pct}%", 15,
@@ -1115,7 +1263,7 @@ class MainActivity : Activity() {
             c.setOnLongClickListener {
                 confirm("Remover álbum?",
                     "Remover “${album.title}” do registro? Ele não volta sozinho.") {
-                    store.removedItems.add("${normKey(band.name)}|${normKey(album.title)}")
+                    store.removedItems.add("${normKey(band.name)}|${albumIdentityKey(album.title)}")
                     band.albums.remove(album)
                     saveOrWarn(); refreshCurrent()
                 }
@@ -1156,7 +1304,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16), dp(16), dp(16), dp(16))
         }
-        hr.addView(coverView(album.cover, album.title, 84))
+        hr.addView(coverView(albumCoverFile(band, album), album.title, 84))
         val hcol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         hcol.addView(text(album.title, 19, Palette.TEXT, true))
         hcol.addView(text(
@@ -1184,7 +1332,7 @@ class MainActivity : Activity() {
                     ) else intArrayOf(Palette.CARD, Color.parseColor("#0D0620")),
                     16, if (track.heard) Palette.GOLD_DARK else Palette.BORDER
                 )
-                elevation = dp(3).toFloat()
+                elevation = 0f
                 setPadding(dp(12), dp(10), dp(8), dp(10))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1204,7 +1352,7 @@ class MainActivity : Activity() {
             })
             val play = FrameLayout(this).apply {
                 background = goldBg(24)
-                elevation = dp(4).toFloat()
+                elevation = 0f
                 layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
                 contentDescription = "Ouvir ${track.title} no serviço de streaming"
                 foreground = ripple()
@@ -1282,39 +1430,63 @@ class MainActivity : Activity() {
         root.addView(text("Conquistas", 22, Palette.TEXT, true).apply {
             setPadding(0, 0, 0, dp(4))
         })
-        val platinas = store.bands.filter { it.earned }
-        val golds = store.bands.flatMap { b -> b.albums.filter { it.earned }.map { b to it } }
-        // Platina em destaque
+        val platinas = store.bands.filter { it.hasPlatina }
+        val golds = store.bands.flatMap { b -> b.albums.filter { it.hasGold }.map { b to it } }
+        // Platina em destaque: card COMPACTO em linha (v2.4.0) —
+        // disco com capa lateral à esquerda, informações à direita.
+        // Antes cada Platina ocupava praticamente a tela inteira.
         for (b in platinas) {
             val frame = ConcertFrame(this, goldBorder = true).apply {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { bottomMargin = dp(12) }
+                // sem elevação própria: nada passa por cima da lista
+                // seguinte durante a rolagem (sobreposição v2.3.0)
+                elevation = 0f
+                clipChildren = true
+                clipToPadding = true
             }
-            val col = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-                setPadding(dp(16), dp(14), dp(16), dp(16))
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                clipChildren = true
             }
-            col.addView(MedalView(this, Net.coverBitmap(this, b.image)).apply {
+            row.addView(MedalView(this, null, bandImageFile(b), showName = false).apply {
                 layoutParams = LinearLayout.LayoutParams(
-                    dp(VisualDesign.MEDAL_TROPHIES_WIDTH_DP), dp(257)
+                    dp(VisualDesign.MEDAL_TROPHIES_WIDTH_DP),
+                    dp(VisualDesign.MEDAL_TROPHIES_HEIGHT_DP)
+                ).apply { rightMargin = dp(12) }
+                contentDescription = "Platina de ${b.name}"
+            })
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
                 )
-            })
+            }
             col.addView(pill("♛ PLATINA"))
-            col.addView(text(b.name, 22, Palette.TEXT, true).apply {
-                setPadding(0, dp(8), 0, 0); gravity = Gravity.CENTER
+            col.addView(text(b.name, 20, Palette.TEXT, true).apply {
+                setPadding(0, dp(8), 0, 0); maxLines = 2
             })
-            col.addView(text("Discografia completa!", 14, Palette.GOLD))
             col.addView(text(
-                "${b.albums.size} álbuns · ${b.totalTracks} faixas" +
+                if (b.complete) "Discografia completa!"
+                else "Platina preservada · faltam EPs p/ completar de novo (${b.pct}%)",
+                13, Palette.GOLD))
+            col.addView(text(
+                "${b.studioAlbums.size} álbuns · ${b.totalTracks} faixas" +
                     if (!b.trophyAt.isNullOrEmpty()) " · ${isoToBr(b.trophyAt)}" else "",
                 13, Palette.MUTED
             ))
-            col.addView(button("Compartilhar conquista", Palette.GOLD,
-                Color.parseColor("#3D2800")).apply {
+            col.addView(outlineButton("⤴ Compartilhar").apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(44)
+                ).apply { topMargin = dp(10) }
                 setOnClickListener { shareAchievement(b, null) }
             })
-            frame.addView(col)
+            row.addView(col)
+            row.setOnClickListener { celebrate(b, null) }
+            frame.addView(row)
             root.addView(frame)
         }
         // próximo troféu (mesma regra no Início e em Conquistas)
@@ -1325,12 +1497,14 @@ class MainActivity : Activity() {
             val r = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             }
-            r.addView(coverView(nextTrophy.second.cover, nextTrophy.second.title, 56))
+            r.addView(coverView(albumCoverFile(nextTrophy.first, nextTrophy.second), nextTrophy.second.title, 56))
             val col = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
-            col.addView(text(nextTrophy.second.title, 16, Palette.TEXT, true))
+            col.addView(text(nextTrophy.second.title, 16, Palette.TEXT, true).apply {
+                    maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+                })
             col.addView(text(
                 "${nextTrophy.first.name} · faltam " +
                     "${nextTrophy.second.tracks.size - nextTrophy.second.heardCount} faixa(s) " +
@@ -1346,31 +1520,56 @@ class MainActivity : Activity() {
             }
             root.addView(c)
         }
-        // Discos de Ouro recentes
+        // Discos de Ouro recentes: 3 células cabem EXATAS na largura
+        // útil (terceiro card nunca cortado, v2.4.0); o resto rola
+        // na horizontal. Capa com reserva da foto da banda.
         if (golds.isNotEmpty()) {
             root.addView(sectionTitle("disc", "Discos de Ouro recentes"))
             val recent = golds.sortedByDescending { it.second.trophyAt ?: "" }.take(6)
+            val cellDp = TrophyLayout.recentGoldCellDp(
+                resources.configuration.screenWidthDp
+            )
+            val iconDp = TrophyLayout.recentGoldIconDp(
+                resources.configuration.screenWidthDp
+            )
             val scroll = HorizontalScrollView(this).apply {
                 isHorizontalScrollBarEnabled = false
+                clipToPadding = true
+                clipChildren = true
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(4) }
             }
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for ((band, album) in recent) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                clipChildren = true
+            }
+            for ((index, pair) in recent.withIndex()) {
+                val (band, album) = pair
                 val cell = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
                     background = roundedBg(Palette.CARD, 16, Palette.BORDER)
-                    setPadding(dp(12), dp(12), dp(12), dp(12))
-                    layoutParams = LinearLayout.LayoutParams(dp(132),
-                        ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(10) }
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                    elevation = 0f
+                    clipChildren = true
+                    layoutParams = LinearLayout.LayoutParams(dp(cellDp),
+                        ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        if (index < recent.lastIndex) rightMargin = dp(10)
+                    }
                     setOnClickListener { celebrate(band, album) }
                 }
-                cell.addView(TrophyIconView(this, false, Net.coverBitmap(this, album.cover) ?: Net.coverBitmap(this, band.image)).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(72), dp(72))
+                cell.addView(TrophyIconView(this, false, null, existingFile(album.cover), bandImageFile(band)).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(iconDp), dp(iconDp + 12))
+                    contentDescription = "Disco de Ouro de ${album.title}"
                 })
                 cell.addView(text(album.title, 13, Palette.TEXT, true).apply {
-                    gravity = Gravity.CENTER; maxLines = 2
+                    gravity = Gravity.CENTER; maxLines = 3
+                    ellipsize = TextUtils.TruncateAt.END
                 })
                 cell.addView(text(band.name, 12, Palette.MUTED).apply {
-                    gravity = Gravity.CENTER; maxLines = 1
+                    gravity = Gravity.CENTER; maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
                 })
                 if (!album.trophyAt.isNullOrEmpty())
                     cell.addView(text(isoToBr(album.trophyAt), 11, Palette.GOLD))
@@ -1401,8 +1600,8 @@ class MainActivity : Activity() {
             }
             col.addView(text(band.name, 16, Palette.TEXT, true))
             val summary = buildString {
-                append("${band.albums.size} álbuns · ${band.pct}%")
-                if (band.earned) append(" · Platina")
+                append("${band.studioAlbums.size} álbuns · ${band.pct}%")
+                if (band.hasPlatina) append(" · Platina")
                 if (band.goldCount > 0) append(" · ${band.goldCount} Disco(s) de Ouro")
             }
             col.addView(text(summary, 13, Palette.MUTED))
@@ -1423,40 +1622,44 @@ class MainActivity : Activity() {
             fun buildDetail() {
                 if (detailBuilt) return
                 detailBuilt = true
-                if (band.earned) {
+                if (band.hasPlatina) {
                     val r = LinearLayout(this@MainActivity).apply {
                         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                         setPadding(0, dp(4), 0, dp(4))
                     }
-                    r.addView(TrophyIconView(this@MainActivity, true,
-                        Net.coverBitmap(this@MainActivity, band.image)).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(52), dp(52)).apply {
+                    r.addView(TrophyIconView(this@MainActivity, true, null, bandImageFile(band)).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(64), dp(64)).apply {
                             rightMargin = dp(10)
                         }
                     })
                     val dc = LinearLayout(this@MainActivity).apply {
                         orientation = LinearLayout.VERTICAL
                     }
-                    dc.addView(text("Platina — discografia completa", 14, Palette.GOLD, true))
+                    dc.addView(text(
+                        if (band.complete) "Platina — discografia completa"
+                        else "Platina preservada — EPs p/ completar de novo",
+                        14, Palette.GOLD, true))
                     if (!band.trophyAt.isNullOrEmpty())
                         dc.addView(text(isoToBr(band.trophyAt), 12, Palette.MUTED))
                     r.addView(dc)
                     r.setOnClickListener { celebrate(band, null) }
                     detail.addView(r)
                 }
-                for (album in band.albums) {
+                // prateleira: só estúdio + EP oficial (especial não
+                // aparece); Disco de Ouro já ganho é preservado
+                for (album in band.albums.filter { it.isStudio || it.hasGold }) {
                     val r = LinearLayout(this@MainActivity).apply {
                         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                         setPadding(0, dp(5), 0, dp(5))
                     }
-                    if (album.earned) {
-                        r.addView(TrophyIconView(this@MainActivity, false, Net.coverBitmap(this@MainActivity, album.cover) ?: Net.coverBitmap(this@MainActivity, band.image)).apply {
-                            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
+                    if (album.hasGold) {
+                        r.addView(TrophyIconView(this@MainActivity, false, null, existingFile(album.cover), bandImageFile(band)).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(40), dp(48)).apply {
                                 rightMargin = dp(10)
                             }
                         })
                     } else {
-                        r.addView(coverView(album.cover, album.title, 40))
+                        r.addView(coverView(albumCoverFile(band, album), album.title, 40))
                     }
                     val dc = LinearLayout(this@MainActivity).apply {
                         orientation = LinearLayout.VERTICAL
@@ -1464,17 +1667,17 @@ class MainActivity : Activity() {
                             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
                         )
                     }
-                    dc.addView(text(album.title, 14, Palette.TEXT, album.earned).apply {
+                    dc.addView(text(album.title, 14, Palette.TEXT, album.hasGold).apply {
                         maxLines = 2
                     })
                     dc.addView(text(
                         when {
-                            album.earned -> "Disco de Ouro" +
+                            album.hasGold -> "Disco de Ouro" +
                                 if (!album.trophyAt.isNullOrEmpty())
                                     " · ${isoToBr(album.trophyAt)}" else ""
                             else -> "${album.heardCount}/${album.tracks.size} faixas"
                         },
-                        12, if (album.earned) Palette.GOLD else Palette.MUTED
+                        12, if (album.hasGold) Palette.GOLD else Palette.MUTED
                     ))
                     r.addView(dc)
                     r.addView(text("${album.pct}%", 13,
@@ -1483,12 +1686,12 @@ class MainActivity : Activity() {
                         showTracks(store.bands.indexOf(band), band.albums.indexOf(album))
                     }
                     r.setOnLongClickListener {
-                        if (album.earned) celebrate(band, album)
+                        if (album.hasGold) celebrate(band, album)
                         true
                     }
                     detail.addView(r)
                 }
-                if (band.albums.isEmpty())
+                if (band.studioAlbums.isEmpty())
                     detail.addView(text("Sem álbuns carregados ainda.", 13, Palette.MUTED))
             }
             if (detail.visibility == View.VISIBLE) buildDetail()
@@ -1544,12 +1747,24 @@ class MainActivity : Activity() {
         head.addView(text(
             when {
                 store.syncSource == "librefm" && store.libreUser.isNotBlank() ->
-                    "Estatísticas do Libre.fm"
-                store.lbUser.isNotBlank() -> "Estatísticas do ListenBrainz"
+                    "Estatísticas do Libre.fm · @${store.libreUser}"
+                store.lbUser.isNotBlank() ->
+                    "Estatísticas do ListenBrainz · @${store.lbUser}"
                 else -> "Conecte ListenBrainz ou Libre.fm nas configurações"
             },
             13, Palette.MUTED
-        ))
+        ).apply { gravity = Gravity.CENTER })
+        // janela honesta: conta nova = histórico curto, média é do período
+        val firstAt = stats?.optLong("firstListenAt", 0) ?: 0
+        val spanDays = stats?.optInt("avgSpanDays", 0) ?: 0
+        if (firstAt > 0) {
+            val fmt = SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR"))
+            head.addView(text(
+                "Histórico desde ${fmt.format(Date(firstAt * 1000))}" +
+                    if (spanDays > 0) " · média calculada nesse período" else "",
+                12, Palette.MUTED
+            ).apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, 0) })
+        }
         root.addView(head)
         // grade de números
         val totalListens = stats?.optInt("totalListens", 0) ?: 0
@@ -1558,17 +1773,21 @@ class MainActivity : Activity() {
             "Músicas ouvidas" to if (totalListens > 0) "$totalListens" else "—",
             "Faixas no registro" to "$heard/$total",
             "Coleção" to "$pct%",
-            "Tempo ouvindo" to if (durationMs > 0) {
-                val min = durationMs / 60000
-                if (min >= 60) "${min / 60}h${(min % 60).toString().padStart(2, '0')}" else "${min}min"
-            } else "—",
+            // Libre.fm não manda duração: em vez de "—" eterno, dias ativos
+            (if (durationMs > 0) "Tempo ouvindo" else "Dias ouvindo") to
+                if (durationMs > 0) {
+                    val min = durationMs / 60000
+                    if (min >= 60) "${min / 60}h${(min % 60).toString().padStart(2, '0')}"
+                    else "${min}min"
+                } else (stats?.optInt("activeDays", 0)?.takeIf { it > 0 }?.toString() ?: "—"),
             "Artistas distintos" to
                 (stats?.optInt("distinctArtists", 0)?.takeIf { it > 0 }?.toString() ?: "—"),
             "Álbuns distintos" to
                 (stats?.optInt("distinctAlbums", 0)?.takeIf { it > 0 }?.toString() ?: "—"),
             "Músicas distintas" to
                 (stats?.optInt("distinctTracks", 0)?.takeIf { it > 0 }?.toString() ?: "—"),
-            "Média por dia" to
+            (if ((stats?.optInt("avgSpanDays", 0) ?: 0) > 0)
+                "Média/dia (${stats!!.optInt("avgSpanDays")}d)" else "Média por dia") to
                 (stats?.optDouble("avgPerDay", 0.0)?.takeIf { it > 0 }
                     ?.let { "%.1f".format(it).replace(".", ",") } ?: "—")
         )
@@ -1578,7 +1797,7 @@ class MainActivity : Activity() {
                 val cell = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
                     background = cardBg()
-                    elevation = dp(5).toFloat()
+                    elevation = 0f
                     setPadding(dp(10), dp(14), dp(10), dp(14))
                     layoutParams = LinearLayout.LayoutParams(0,
                         ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -1628,7 +1847,10 @@ class MainActivity : Activity() {
                     )
                     contentDescription = "Gráfico de escutas dos últimos 14 dias"
                 })
-                c.addView(text("Últimos 14 dias · fonte de sincronização",
+                c.addView(text(
+                    if ((stats.optInt("avgSpanDays", 0)) in 1..13)
+                        "Histórico curto: o gráfico enche conforme você ouve · últimos 14 dias"
+                    else "Últimos 14 dias · fonte de sincronização",
                     12, Palette.MUTED).apply { setPadding(0, dp(6), 0, 0) })
                 root.addView(c)
             }
@@ -1662,7 +1884,7 @@ class MainActivity : Activity() {
                     col.addView(text(
                         if (withArtist && artist.isNotEmpty()) "$name — $artist" else name,
                         14, Palette.TEXT, true
-                    ).apply { maxLines = 1 })
+                    ).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
                     col.addView(BarView(this, count * 100 / maxC, Palette.GOLD).apply {
                         layoutParams = LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT, dp(8)
@@ -1745,7 +1967,7 @@ class MainActivity : Activity() {
                 val ab = store.bands.firstOrNull { normKey(it.name) == normKey(albArtist) }
                 val alb = ab?.albums?.firstOrNull { normKey(it.title) == normKey(topAlbum) }
                 top.addView(topRow("ÁLBUM MAIS OUVIDO",
-                    coverView(alb?.cover, topAlbum, 56),
+                    coverView(alb?.let { albumCoverFile(ab!!, it) } ?: ab?.let { bandImageFile(it) }, topAlbum, 56),
                     if (albArtist.isEmpty()) topAlbum else "$topAlbum — $albArtist",
                     stats.optInt("topAlbumCount", 0)))
             }
@@ -1762,8 +1984,8 @@ class MainActivity : Activity() {
                 }
                 top.addView(topRow("MÚSICA MAIS OUVIDA",
                     when {
-                        trkAlbum?.cover != null ->
-                            coverView(trkAlbum.cover, trkAlbum.title, 56)
+                        trkAlbum != null && kb != null ->
+                            coverView(albumCoverFile(kb, trkAlbum), trkAlbum.title, 56)
                         kb != null -> bandAvatar(kb, 56)
                         else -> coverView(null, topTrack, 56)
                     },
@@ -1845,7 +2067,13 @@ class MainActivity : Activity() {
                 val fresh = Sync.buildStats(
                     listens, total, store.syncSource, store.currentUser()
                 ).toString()
-                if (fresh != store.statsJson) {
+                // "at" muda sempre: compara o conteúdo, não o relógio
+                val sameContent = try {
+                    val a = JSONObject(fresh).apply { remove("at") }
+                    val b = JSONObject(store.statsJson).apply { remove("at") }
+                    a.toString() == b.toString()
+                } catch (e: Exception) { false }
+                if (!sameContent) {
                     store.statsJson = fresh
                     store.save()
                     changed = true
@@ -1854,7 +2082,8 @@ class MainActivity : Activity() {
                 android.util.Log.w("ZeraDisco", "fetchStats falhou", e)
             }
             statsLoading = false
-            if (changed) runOnUiThread {
+            if (changed) postUi {
+                dirtyPages[3] = true
                 if (screen == 0 && mainTab == 3 && !celebrating) refreshCurrent()
             }
         }.start()
@@ -2046,7 +2275,7 @@ class MainActivity : Activity() {
         val (heard, total, _) = totals()
         about.addView(text(
             "ZeraDisco $VERSION\n${store.bands.size} banda(s) · " +
-                "${store.bands.sumOf { it.albums.size }} álbuns · $heard/$total faixas ouvidas",
+                "${store.bands.sumOf { b -> b.albums.count { it.isStudio } }} álbuns de estúdio/EPs · $heard/$total faixas ouvidas",
             14, Palette.MUTED
         ).apply { setPadding(0, dp(4), 0, 0) })
         root.addView(about)
@@ -2130,7 +2359,7 @@ class MainActivity : Activity() {
             var error: String? = null
             try { hits = Import.searchArtists(query) }
             catch (e: Exception) { error = e.message }
-            runOnUiThread {
+            postUi {
                 dialog.dismiss()
                 when {
                     error != null -> toast(
@@ -2163,15 +2392,15 @@ class MainActivity : Activity() {
             var error: String? = null
             try {
                 band = Import.importBand(this, hit, { step ->
-                    runOnUiThread { msg.text = step }
+                    postUi { msg.text = step }
                 }) { importCancelled }
             } catch (e: Import.Cancelled) { error = "importação cancelada" }
             catch (e: Exception) { error = e.message }
-            runOnUiThread {
+            postUi {
                 dialog.dismiss()
                 if (band == null) {
                     toast("Não consegui importar ${hit.name}. ${error ?: ""}")
-                    return@runOnUiThread
+                    return@postUi
                 }
                 synchronized(store.lock) {
                     store.bands.add(band)
@@ -2179,7 +2408,7 @@ class MainActivity : Activity() {
                     store.ignoredArtists.remove(normKey(band.name))
                 }
                 saveOrWarn()
-                toast("${band.name} adicionada: ${band.albums.size} álbuns, " +
+                toast("${band.name} adicionada: ${band.studioAlbums.size} álbuns, " +
                     "${band.totalTracks} faixas.")
                 navStack.clear()
                 showAlbums(store.bands.lastIndex)
@@ -2199,7 +2428,7 @@ class MainActivity : Activity() {
                 hits = Import.searchArtists(d.name)
                     .filter { normKey(it.name) == normKey(d.name) }
             } catch (e: Exception) { /* segue */ }
-            runOnUiThread {
+            postUi {
                 dialog.dismiss()
                 when {
                     hits.size == 1 -> importPicked(hits[0])
@@ -2249,9 +2478,15 @@ class MainActivity : Activity() {
             try {
                 val (listens, total) = Sync.fetch(store, full)
                 result = Sync.applyListens(store, listens, fullWindow = full)
-                store.statsJson = Sync.buildStats(
-                    listens, total, store.syncSource, store.currentUser()
-                ).toString()
+                // janela parcial não sobrescreve estatística mais completa
+                val cachedTotal = try {
+                    JSONObject(store.statsJson).optInt("totalListens", 0)
+                } catch (e: Exception) { 0 }
+                if (full || listens.size >= cachedTotal) {
+                    store.statsJson = Sync.buildStats(
+                        listens, total, store.syncSource, store.currentUser()
+                    ).toString()
+                }
                 store.lastSync = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("pt", "BR"))
                     .format(Date())
                 store.lastSyncError = ""
@@ -2264,7 +2499,7 @@ class MainActivity : Activity() {
                 store.save()
             }
             syncing = false
-            runOnUiThread {
+            postUi {
                 if (!silent) {
                     when {
                         error != null -> toast("Sincronização falhou: $error")
@@ -2278,8 +2513,13 @@ class MainActivity : Activity() {
                         )
                     }
                 }
-                // não reconstrói Configurações apagando o que está sendo digitado
-                if (!celebrating && !(screen == 4 && settingsDraftDirty)) refreshCurrent()
+                val visibleChange = result != null &&
+                    (result.marked > 0 || result.detectedNames.isNotEmpty())
+                if (visibleChange) markAllPagesDirty()
+                // sync silencioso sem mudança não reconstrói nada
+                if ((!silent || visibleChange) && !celebrating &&
+                    !(screen == 4 && settingsDraftDirty)
+                ) refreshCurrent()
                 autoCompleteAsync(force = false)
             }
         }.start()
@@ -2294,33 +2534,39 @@ class MainActivity : Activity() {
     private fun missingCoverTotal(): Int =
         store.bands.sumOf { it.missingCoverCount { f -> Net.coverExists(this, f) } }
 
+    /**
+     * Progresso discreto e NÃO bloqueante (delay v2.2.4: diálogo modal
+     * travava a tela por ~30s e reaparecia). Chip flutuante que não
+     * intercepta toque; some sozinho no fim, sem diálogo repetido.
+     */
+    private var coverChip: TextView? = null
     private fun showCoverProgress(message: String) {
-        val existing = coverProgressDialog
-        if (existing != null && existing.isShowing) {
-            coverProgressText?.text = message
-            return
-        }
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(22), dp(18), dp(22), dp(18))
-        }
-        row.addView(ProgressBar(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
-                rightMargin = dp(14)
+        val decor = window.decorView as? ViewGroup ?: return
+        var chip = coverChip
+        if (chip == null || chip.parent == null) {
+            chip = text(message, 13, Palette.TEXT, true).apply {
+                background = gradientBg(
+                    intArrayOf(Color.parseColor("#2A1458"), Color.parseColor("#12082B")),
+                    18, Palette.GOLD_DARK
+                )
+                setPadding(dp(16), dp(10), dp(16), dp(10))
+                elevation = dp(10).toFloat()
+                isClickable = false; isFocusable = false
             }
-        })
-        coverProgressText = text(message, 15, Palette.TEXT).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            coverChip = chip
+            decor.addView(chip, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            ).apply { bottomMargin = dp(104) })
         }
-        row.addView(coverProgressText)
-        coverProgressDialog = AlertDialog.Builder(this)
-            .setTitle("Atualizar capas")
-            .setView(row)
-            .setCancelable(true)
-            .show()
+        chip.text = message
+        chip.visibility = View.VISIBLE
     }
 
     private fun hideCoverProgress() {
+        coverChip?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        coverChip = null
         coverProgressDialog?.dismiss()
         coverProgressDialog = null
         coverProgressText = null
@@ -2354,7 +2600,7 @@ class MainActivity : Activity() {
             }
             return
         }
-        if (!force && missingCoverTotal() == 0 &&
+        if (!force && store.discographyVersion >= 4 && missingCoverTotal() == 0 &&
             System.currentTimeMillis() - store.lastAutoCompleteTs < 6L * 60 * 60 * 1000
         ) return
         autoCompleteRunning = true
@@ -2362,22 +2608,38 @@ class MainActivity : Activity() {
         Thread {
             val result = try {
                 Import.autoComplete(this, store, force) { message ->
-                    if (manual) runOnUiThread { showCoverProgress(message) }
+                    if (manual) postUi { showCoverProgress(message) }
                 }
             } catch (e: Exception) { Import.AutoResult(0, 1, 0, missingCoverTotal()) }
             // só marca "tentou" quando conseguiu: falha não bloqueia por 6h
             if (result.attempted == 0 || result.succeeded > 0) {
                 store.lastAutoCompleteTs = System.currentTimeMillis()
             }
-            if (result.changed > 0) store.save()
+            if (result.changed > 0 || store.discographyVersion >= 4) store.save()
             autoCompleteRunning = false
-            runOnUiThread {
+            postUi {
                 hideCoverProgress()
                 // tela atualiza com as capas/fotos que chegaram (inclusive
                 // o centro da medalha Platina, que usa a foto da banda)
+                if (result.changed > 0) dataDirty = true
                 if (result.changed > 0 && !celebrating &&
                     !(screen == 4 && settingsDraftDirty)
                 ) refreshCurrent()
+                // migração da discografia: avisa o que saiu/foi fundido
+                if (result.specialsRemoved > 0 || result.duplicatesMerged > 0) {
+                    toast(buildString {
+                        if (result.specialsRemoved > 0) append(
+                            "${result.specialsRemoved} lançamento(s) especial(is) " +
+                                "saiu(ram) do registro")
+                        if (result.duplicatesMerged > 0) {
+                            if (isNotEmpty()) append("; ")
+                            append("${result.duplicatesMerged} edição(ões) " +
+                                "duplicada(s) fundida(s), sem perder marcações")
+                        }
+                        append(" — só álbuns de estúdio e EPs oficiais " +
+                            "aparecem e contam. Cópia de segurança guardada.")
+                    })
+                }
                 val reportManual = manual || pendingCoverManual
                 val reportAfterImport = afterImport || pendingCoverAfterImport
                 val hadPending = pendingCoverManual || pendingCoverAfterImport
@@ -2387,29 +2649,18 @@ class MainActivity : Activity() {
                 // roda de novo forçado, com o feedback pedido
                 if (hadPending && !manual && result.missingAfter > 0 && result.changed == 0) {
                     autoCompleteAsync(force = true, afterImport = reportAfterImport)
-                    return@runOnUiThread
+                    return@postUi
                 }
+                // abertura/fundo: silêncio (sem diálogo de capas);
+                // manual/importação: um aviso curto, sem modal repetido
                 if (reportManual || reportAfterImport) {
                     val failed = result.attempted > 0 && result.succeeded == 0
                     when (coverFeedbackAction(result.changed, result.missingAfter, failed)) {
-                        "retry-dialog" -> AlertDialog.Builder(this)
-                            .setTitle("Capas não encontradas")
-                            .setMessage(
-                                "Ainda faltam ${result.missingAfter} capa(s)/foto(s). " +
-                                    if (failed)
-                                        "Nenhuma fonte respondeu — verifique a conexão " +
-                                            "e tente de novo agora, ou depois em " +
-                                            "Configurações → Atualizar capas."
-                                    else
-                                        "Não encontrei nas fontes agora. Tente de novo " +
-                                            "em alguns minutos, ou depois em " +
-                                            "Configurações → Atualizar capas."
-                            )
-                            .setPositiveButton("Tentar de novo") { _, _ ->
-                                autoCompleteAsync(force = true, afterImport = reportAfterImport)
-                            }
-                            .setNegativeButton("Depois", null)
-                            .show()
+                        "retry-toast" -> toast(
+                            "Ainda faltam ${result.missingAfter} capa(s)/foto(s) " +
+                                "nas fontes. Tente de novo depois em " +
+                                "Configurações → Atualizar capas."
+                        )
                         "updated-all" ->
                             toast("${result.changed} capa(s)/foto(s) atualizada(s).")
                         "updated-partial" -> toast(
@@ -2452,25 +2703,36 @@ class MainActivity : Activity() {
             setPadding(dp(20), dp(18), dp(20), dp(18))
         }
         if (album == null) {
-            col.addView(MedalView(this, Net.coverBitmap(this, band.image, 640)).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(260), dp(279))
+            val medalDp = minOf(280, resources.configuration.screenWidthDp - 76)
+                .coerceAtLeast(200)
+            col.addView(MedalView(this, Net.coverBitmap(this, bandImageFile(band), 900)).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(medalDp), dp(medalDp + 30))
             })
-            col.addView(text(band.name, 22, Palette.TEXT, true))
-            col.addView(text("Discografia completa!", 15, Palette.GOLD, true))
+            col.addView(text(band.name, 22, Palette.TEXT, true).apply {
+                gravity = Gravity.CENTER
+            })
             col.addView(text(
-                "${band.albums.size} álbuns · ${band.totalTracks} faixas" +
+                if (band.complete) "Discografia completa!"
+                else "Platina preservada · faltam EPs p/ completar de novo (${band.pct}%)",
+                15, Palette.GOLD, true).apply { gravity = Gravity.CENTER })
+            col.addView(text(
+                "${band.studioAlbums.size} álbuns · ${band.totalTracks} faixas" +
                     if (!band.trophyAt.isNullOrEmpty()) " · ${isoToBr(band.trophyAt)}" else "",
                 13, Palette.MUTED
-            ))
+            ).apply { gravity = Gravity.CENTER })
         } else {
-            col.addView(TrophyIconView(this, false, Net.coverBitmap(this, album.cover, 640) ?: Net.coverBitmap(this, band.image, 640)).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(170), dp(170))
+            col.addView(TrophyIconView(this, false, Net.coverBitmap(this, albumCoverFile(band, album), 900)).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(190), dp(205))
             })
             col.addView(text(album.title, 21, Palette.TEXT, true).apply {
                 gravity = Gravity.CENTER
             })
-            col.addView(text(band.name, 15, Palette.MUTED))
-            col.addView(text("Disco de Ouro!", 15, Palette.GOLD, true))
+            col.addView(text(band.name, 15, Palette.MUTED).apply {
+                gravity = Gravity.CENTER
+            })
+            col.addView(text("Disco de Ouro!", 15, Palette.GOLD, true).apply {
+                gravity = Gravity.CENTER
+            })
             if (!album.trophyAt.isNullOrEmpty())
                 col.addView(text(isoToBr(album.trophyAt), 13, Palette.MUTED))
         }
@@ -2579,17 +2841,13 @@ class MainActivity : Activity() {
                 c.drawRoundRect(RectF(36f, 36f, w - 36f, h - 36f), 40f, 40f, p)
                 p.style = Paint.Style.FILL
                 val cx = w / 2f
+                // Platina: capa quadrada na lateral; Ouro: centro como estava, nítido
                 if (album == null) {
-                    if (!drawIllustratedDisc(this, c, cx, 410f, 290f, true,
-                            Net.coverBitmap(this, band.image, 800), p))
-                        drawMedal(c, cx, 410f, 290f, Net.coverBitmap(this, band.image, 800), p)
-                    drawDiscName(c, cx, 790f, 290f, true, p)
+                    drawTrophyComposition(c, cx, 390f, 280f, true,
+                        Net.coverBitmap(this, bandImageFile(band), 1000), p, showName = true)
                 } else {
-                    val goldArt = Net.coverBitmap(this, album.cover, 800)
-                        ?: Net.coverBitmap(this, band.image, 800)
-                    if (!drawIllustratedDisc(this, c, cx, 410f, 300f, false, goldArt, p))
-                        drawAwardDisc(c, cx, 410f, 300f, platina = false, goldArt, p)
-                    drawDiscName(c, cx, 790f, 300f, false, p)
+                    val goldArt = Net.coverBitmap(this, albumCoverFile(band, album), 1000)
+                    drawTrophyComposition(c, cx, 390f, 280f, false, goldArt, p, showName = true)
                 }
                 fun fitText(text: String, maxWidth: Float, startSize: Float): String {
                     p.textSize = startSize
@@ -2627,11 +2885,11 @@ class MainActivity : Activity() {
                     putExtra(Intent.EXTRA_STREAM, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                runOnUiThread {
+                postUi {
                     startActivity(Intent.createChooser(intent, "Compartilhar conquista"))
                 }
             } catch (e: Exception) {
-                runOnUiThread { toast("Não consegui gerar a imagem da conquista.") }
+                postUi { toast("Não consegui gerar a imagem da conquista.") }
             }
         }.start()
     }
@@ -2710,7 +2968,7 @@ class MainActivity : Activity() {
                         "Falhou: ${e.message ?: "erro ao exportar"}"
                     }
                     // exportar não expulsa para o Início: fica onde estava
-                    runOnUiThread { toast(message) }
+                    postUi { toast(message) }
                 }
                 REQ_IMPORT -> {
                     try {
@@ -2725,7 +2983,7 @@ class MainActivity : Activity() {
                         Store.validate(root)
                         val incoming = Store.parseBands(root.getJSONArray("bands"))
                         val incomingAlbums = incoming.sumOf { it.albums.size }
-                        runOnUiThread {
+                        postUi {
                             confirm(
                                 "Importar backup?",
                                 "O backup tem ${incoming.size} banda(s) e " +
@@ -2741,7 +2999,7 @@ class MainActivity : Activity() {
                                     }
                                     restoreCovers(root)
                                     val saved = store.save()
-                                    runOnUiThread {
+                                    postUi {
                                         toast(
                                             if (saved) "Backup importado: ${store.bands.size} banda(s)."
                                             else "Backup importado, mas falhou ao salvar."
@@ -2764,7 +3022,7 @@ class MainActivity : Activity() {
                             }
                         }
                     } catch (e: Exception) {
-                        runOnUiThread {
+                        postUi {
                             toast("Backup inválido: ${e.message ?: "arquivo inválido"}")
                         }
                     }

@@ -9,17 +9,29 @@ import java.util.concurrent.CopyOnWriteArrayList
 /** Faixa de um álbum. [manualOff]: desmarcada à mão — a sincronização não remarca. */
 class Track(var title: String, var heard: Boolean = false, var manualOff: Boolean = false)
 
-/** Álbum. [trophyAt]: null = sem Disco de Ouro; "" = conquistado sem data; senão data ISO. */
+/**
+ * Álbum. [trophyAt]: null = sem Disco de Ouro; "" = conquistado sem
+ * data; senão data ISO. [releaseType]/[secondaryTypes] guardam o tipo
+ * OFICIAL do lançamento (MusicBrainz primary/secondary type, Deezer
+ * record_type): é ele que classifica, não o nome (usuário, 2026-12-25).
+ */
 class Album(
     var title: String,
     var year: Int = 0,
     val tracks: MutableList<Track> = CopyOnWriteArrayList(),
     var cover: String? = null,
-    var trophyAt: String? = null
+    var trophyAt: String? = null,
+    var releaseType: String = "",
+    var secondaryTypes: String = ""
 ) {
+    /** Estúdio + EP oficial contam p/ %/Platina (usuário, 2026-12-24). */
+    val isStudio: Boolean
+        get() = isEligibleRelease(title, releaseType, secondaryTypes)
     val heardCount: Int get() = tracks.count { it.heard }
     val complete: Boolean get() = tracks.isNotEmpty() && heardCount == tracks.size
     val earned: Boolean get() = complete && trophyAt != null
+    /** Disco de Ouro já ganho: preservado mesmo se faixas novas entrarem. */
+    val hasGold: Boolean get() = trophyAt != null
     val pct: Int get() = pctOf(heardCount, tracks.size)
 }
 
@@ -35,17 +47,38 @@ class Band(
     var itunesId: Long = 0,
     var mbid: String = ""
 ) {
-    val totalTracks: Int get() = albums.sumOf { it.tracks.size }
-    val heardTracks: Int get() = albums.sumOf { it.heardCount }
-    // Platina exige TODOS os álbuns com faixas: álbum vazio (importação
-    // falhou) não pode ser ignorado na conta.
+    /** Álbuns que contam: estúdio + EPs oficiais. Especiais já registrados (ex.:
+     *  Metallica/Jethro Tull adicionados antes do filtro reforçado)
+     *  continuam no registro, com marcações intactas, mas FORA do
+     *  denominador da porcentagem e da Platina — nada é apagado. */
+    val studioAlbums: List<Album> get() = albums.filter { it.isStudio }
+    val specialAlbums: List<Album> get() = albums.filter { !it.isStudio }
+    val totalTracks: Int get() = studioAlbums.sumOf { it.tracks.size }
+    val heardTracks: Int get() = studioAlbums.sumOf { it.heardCount }
+    // Platina exige TODOS os álbuns DE ESTÚDIO com faixas: álbum de
+    // estúdio vazio (importação falhou) não pode ser ignorado na conta;
+    // especial vazio/incompleto não bloqueia nem pesa.
     val complete: Boolean
-        get() = albums.isNotEmpty() && albums.all { it.tracks.isNotEmpty() } &&
+        get() = studioAlbums.isNotEmpty() &&
+            studioAlbums.all { it.tracks.isNotEmpty() } &&
             totalTracks > 0 && heardTracks == totalTracks
     val earned: Boolean get() = complete && trophyAt != null
+    /** Platina já ganha (data guardada): conquista NÃO some se EPs
+     *  oficiais novos entrarem no denominador — volta a ficar completa
+     *  ao ouvir os EPs, com a data original preservada. */
+    val hasPlatina: Boolean get() = trophyAt != null
     val pct: Int get() = pctOf(heardTracks, totalTracks)
-    val goldCount: Int get() = albums.count { it.earned }
+    val goldCount: Int get() = albums.count { it.hasGold }
+    /** Foto da banda ou, faltando ela, a primeira capa disponível.
+     *  Nunca deixa avatar/Platina com o centro genérico havendo arte. */
+    val displayImage: String?
+        get() = image ?: studioAlbums.firstOrNull { !it.cover.isNullOrEmpty() }?.cover
+            ?: albums.firstOrNull { !it.cover.isNullOrEmpty() }?.cover
 }
+
+/** Capa do álbum ou, faltando ela, a foto/capa da banda (só exibição;
+ *  a capa continua contando como faltante para a busca automática). */
+fun Album.displayCover(band: Band): String? = cover ?: band.displayImage
 
 /** Artista fora do registro com 5+ músicas distintas na fonte (Descobertas). */
 class Detected(
@@ -75,10 +108,24 @@ fun isoToBr(iso: String?): String {
  * Mantém letras de qualquer alfabeto (japonês, coreano, cirílico...):
  * apagar tudo que não é a-z fazia esses nomes virarem chave vazia e colidirem.
  */
+private val RE_MARKS = Regex("\\p{Mn}+")
+private val RE_NON_ALNUM = Regex("[^\\p{L}\\p{N}]+")
+private val RE_FEAT_PAREN = Regex("""(?i)[\(\[]\s*(feat\.?|featuring|com)\s+[^\)\]]*[\)\]]""")
+private val RE_FEAT_SUFFIX = Regex("""(?i)\s+(feat\.?|featuring)\s+.*$""")
+private val RE_REMASTER_PAREN = Regex("""(?i)[\(\[][^\]\)]*(remaster|remastered)[^\]\)]*[\)\]]""")
+private val RE_REMASTER_SUFFIX = Regex("""(?i)\s*[-–—]\s*remaster(ed)?( \d{4})?\s*$""")
+private val RE_EP_TITLE = Regex("""(?i)(^|[\s\-–—\(\[])e\.?p\.?([\s\-–—\)\]]|$)""")
+private val RE_SINGLE_PAREN = Regex("""(?i)[\(\[]\s*single\s*[\)\]]\s*$""")
+private val RE_SINGLE_SUFFIX = Regex("""(?i)\s[-–—]\s*single\s*$""")
+
 fun normKey(s: String): String {
-    val n = Normalizer.normalize(s.lowercase(Locale.ROOT), Normalizer.Form.NFD)
-        .replace(Regex("\\p{Mn}+"), "")
-    return n.replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+    // dobra letras que o NFD não decompõe (ØMNI casa com OMNI)
+    val folded = s.lowercase(Locale.ROOT)
+        .replace("ø", "o").replace("æ", "ae").replace("ß", "ss")
+        .replace("đ", "d").replace("ł", "l").replace("œ", "oe")
+    val n = Normalizer.normalize(folded, Normalizer.Form.NFD)
+        .replace(RE_MARKS, "")
+    return n.replace(RE_NON_ALNUM, " ").trim()
 }
 
 /**
@@ -98,50 +145,188 @@ fun slug(s: String): String {
  */
 fun trackKey(title: String): String {
     var t = title.trim()
-    t = t.replace(Regex("""(?i)[\(\[]\s*(feat\.?|featuring|com)\s+[^\)\]]*[\)\]]"""), " ")
-    t = t.replace(Regex("""(?i)\s+(feat\.?|featuring)\s+.*$"""), "")
+    t = t.replace(RE_FEAT_PAREN, " ")
+    t = t.replace(RE_FEAT_SUFFIX, "")
     t = t.replace(Regex("""(?i)[\(\[][^\)\]]*(remaster|remastered)[^\)\]]*[\)\]]"""), " ")
-    t = t.replace(Regex("""(?i)\s*[-–—]\s*remaster(ed)?( \d{4})?\s*$"""), "")
+    t = t.replace(RE_REMASTER_SUFFIX, "")
     return normKey(t)
 }
 
-/** Tira sufixos de edição/remaster do título do álbum. */
+/** Tira sufixos de edição/remaster/remix do título do álbum.
+ *  Edição não é álbum novo: "Aqualung (2011 Remaster)",
+ *  "Thick as a Brick (2012 Steven Wilson Remix)" e
+ *  "X - Deluxe Version" são o mesmo álbum de estúdio. */
 fun cleanAlbumTitle(s: String): String {
     var t = s.trim()
     val suffix = Regex(
-        """(?i)[\s\-–—]*[\(\[][^\)\]]*(remaster|deluxe|expanded|anniversary|special edition|bonus)[^\)\]]*[\)\]]\s*$"""
+        """(?i)[\s\-–—]*[\(\[][^\]\)]*(remaster|deluxe|expanded|anniversary|special edition|bonus|remix|mix|version|edition|mono|stereo|hi-res|high resolution|extended performance|complete return trip|return trip)[^\]\)]*[\)\]]\s*$"""
     )
     while (true) {
         val nt = t.replace(suffix, "").trim()
         if (nt == t) break
         t = nt
     }
-    return t.replace(Regex("""(?i)\s*[-–—]\s*(remaster(ed)?( \d{4})?|deluxe edition)\s*$"""), "").trim()
+    t = t.replace(
+        Regex("""(?i)\s*[-–—]\s*(\d{4}\s+)?(remaster(ed)?( \d{4})?|deluxe( edition| version)?|expanded edition|special edition|anniversary edition|(steven wilson )?remix|\d{4} remix)\s*$"""),
+        ""
+    ).trim()
+    // reedição/regravação do mesmo álbum não é álbum novo
+    t = t.replace(
+        Regex("""(?i)\s*[:\-–—]\s*(complete )?return trip\s*$"""), ""
+    ).trim()
+    t = t.replace(
+        Regex("""(?i)\s*[\(\[]an extended performance[\)\]]\s*$"""), ""
+    ).trim()
+    t = t.replace(
+        Regex("""(?i)\s*[:\-–—]\s*resurrected\s*$"""), ""
+    ).trim()
+    return t
 }
 
 /**
- * Títulos que não são álbum de estúdio (ao vivo, coletânea, EP, single...).
+ * Identidade de um álbum p/ deduplicar edições (título limpo
+ * normalizado, sem espaços: "WarChild" = "War Child").
+ */
+fun albumIdentityKey(title: String): String =
+    normKey(cleanAlbumTitle(title)).replace(" ", "")
+
+/**
+ * Títulos fora da discografia que conta (usuário, 2026-12-24, regra
+ * corrigida): álbuns de ESTÚDIO + EPs OFICIAIS entram todos e contam
+ * p/ 100%/Platina; só ficam fora ao vivo, acústico, coletânea e
+ * especiais (inclusive EP ao vivo/acústico/coletânea). Single fora.
  * "Live Through This" é estúdio — "live" só conta em padrão de gravação
  * ao vivo ("Live at/in/from...", "... Live", "(Live)").
  */
+
+/** O título se anuncia como EP? ("X - EP", "X (EP)", "X E.P.") */
+fun isEpTitle(title: String): Boolean =
+    RE_EP_TITLE.containsMatchIn(title.trim())
+
+/**
+ * Classificação pelo TIPO OFICIAL do lançamento (usuário, 2026-12-25:
+ * não confiar só no nome). [primaryType]: album/ep/single/broadcast/
+ * other (MusicBrainz) ou record_type do Deezer (album/ep/single/
+ * compilation/live...). [secondaryTypes]: live, compilation, remix,
+ * bootleg, dj-mix, mixtape/street, demo, interview, soundtrack etc.
+ * Só álbum de estúdio e EP oficial, sem tipo secundário, entram e
+ * contam. Sem metadado, a heurística de nome é só o reforço.
+ */
+fun isEligibleRelease(
+    title: String, primaryType: String, secondaryTypes: String
+): Boolean {
+    val primary = primaryType.trim().lowercase(Locale.ROOT)
+    val secondary = secondaryTypes.lowercase(Locale.ROOT)
+        .split(",", ";", "|").map { it.trim() }.filter { it.isNotEmpty() }
+    val badSecondary = setOf(
+        "live", "compilation", "remix", "bootleg", "dj-mix", "dj mix",
+        "mixtape/street", "mixtape", "demo", "interview", "audiobook",
+        "spokenword", "spoken word", "soundtrack", "karaoke", "tribute"
+    )
+    if (secondary.any { it in badSecondary }) return false
+    // especial forte pelo nome reforça o metadado: box set, álbum de
+    // natal e sessão de rádio não são discografia de estúdio/EP
+    if (isStrongSpecialTitle(title)) return false
+    return when (primary) {
+        // metadado oficial manda: estúdio/EP entra mesmo com nome
+        // estranho ("Concert for Group and Orchestra" é estúdio)
+        "album", "ep" -> true
+        "single", "broadcast", "other", "compilation", "live",
+        "remix", "bootleg", "demo", "soundtrack" -> false
+        // sem tipo oficial: nome como reforço (registros antigos)
+        else -> !isNonStudio(title)
+    }
+}
+
+/** Especial evidente no título (box set, natal, sessão de rádio...). */
+fun isStrongSpecialTitle(title: String): Boolean {
+    val t = normKey(cleanAlbumTitle(title))
+    val phrases = listOf(
+        "box set", "album set", "the studio albums", "complete album collection",
+        "christmas album", "holiday album", "john peel", "peel session",
+        "top gear session", "bbc recordings", "bbc session", "radio session",
+        "string quartets", "orchestral versions", "blacklist",
+        "tribute album", "a tribute to"
+    )
+    return phrases.any { t == it || t.contains(it) }
+}
+
 fun isNonStudio(title: String): Boolean {
     val raw = title.lowercase(Locale.ROOT)
-    if (raw.contains("(live") || raw.contains("[live") || raw.contains("- live") ||
-        raw.contains("ao vivo")
-    ) return true
-    val t = normKey(title)
+    val t = normKey(cleanAlbumTitle(title))
+    // estúdios cujo título contém palavra de ao vivo/coletânea
+    val studioExceptions = setOf(
+        "live through this", "live and let die", "alive", "live wires",
+        "concert for group and orchestra"
+    )
+    if (t in studioExceptions) return false
+    if (raw.contains("ao vivo") || raw.contains("acústico") || raw.contains("acustico"))
+        return true
+    // "(Live Version)"/"(Acoustic Version)": o sufixo some na limpeza
+    // do título, então barra no título bruto
+    if (Regex("""(?i)[\(\[\-–—]\s*(live|acoustic|unplugged)\b""").containsMatchIn(raw) &&
+        t !in studioExceptions) return true
+    // especiais conhecidos que o título não denuncia
+    val specials = listOf(
+        // Metallica
+        "s m", "s m2", "garage inc", "live shit binge purge",
+        "through the never", "helping hands", "some kind of monster",
+        "six feet down under", "francais pour une nuit",
+        "orgullo pasion y gloria",
+        // Jethro Tull: coletâneas/ao vivo que inflavam p/ 52 álbuns
+        "living in the past", "bursting out", "a little light music",
+        "nothing is easy", "thick as a brick 2", "original masters",
+        "m u the best of jethro tull", "repeat the best of jethro tull",
+        "20 years of jethro tull", "nightcap", "through the years",
+        "a bestiary of jethro tull", "the best of jethro tull",
+        "jethro tull a collection", "aqualung live",
+        "thick as a brick live in iceland", "live at montreux",
+        "ian anderson plays the orchestral jethro tull",
+        // Yes: ao vivo/coletâneas que inflavam p/ 37 álbuns
+        "yessongs", "yesshows", "9012live", "keys to ascension",
+        "keys to ascension 2", "house of yes", "symphonic live",
+        "in the present live from lyon", "yes 50 live",
+        "progeny seven shows from seventy two",
+        "topographic drama live across america",
+        "the royal affair tour", "like it is yes at the bristol hippodrome",
+        "like it is yes at the mesa arts center", "yesstories",
+        "the word is live", "live at montreux 2003", "classic yes",
+        "the ultimate yes", "ultimate yes", "yesyears", "in a word yes",
+        // genéricos de coletânea
+        "original masters", "through the years", "nightcap"
+    )
+    if (specials.any { t == it || t.startsWith("$it ") }) return true
+    val words = t.split(" ").filter { it.isNotEmpty() }.toSet()
+    // "live"/"acoustic"/"unplugged" como palavra = gravação ao vivo,
+    // em qualquer posição ("Aqualung Live", "Live in Iceland"...)
+    if ("live" in words || "acoustic" in words || "unplugged" in words) return true
     val phrases = listOf(
-        "live at", "live in", "live from", "live on", "live sessions",
-        "greatest hits", "best of", "the very best", "collection", "coletanea",
-        "compilation", "anthology", "essentials", "unplugged", "acoustic sessions",
-        "demos", "rarities", "b sides", "remixes", "karaoke", "tribute",
-        "soundtrack", "trilha sonora"
+        "in concert", "concert", "greatest hits", "best of", "the very best",
+        "very best", "collection", "collected", "coletanea", "compilation",
+        "anthology", "essentials", "essential", "sessions", "bbc sessions",
+        "radio broadcast", "fm broadcast", "broadcast", "demos",
+        "rarities", "b sides", "remixes", "remixed", "remix album",
+        "karaoke", "tribute", "soundtrack", "trilha sonora",
+        "especial", "box set", "tour edition", "anniversary tour",
+        "covers", "cover album", "songbook", "hits", "singles",
+        "early years", "complete recordings", "archive", "vault",
+        "bootleg", "official bootleg", "fan club", "promo", "sampler",
+        "interview", "spoken word", "audiobook", "podcast", "symphony",
+        "orchestra", "orchestral", "christmas album", "holiday album",
+        "instrumental versions", "unreleased", "outtakes", "alternate takes",
+        "original masters", "classics", "millennium collection",
+        "platinum collection", "gold collection", "chronicles",
+        "retrospective", "masterpieces", "ultimate collection",
+        "complete collection", "the collection", "a collection",
+        "years of", "the years", "in the present", "seven shows",
+        "shows from", "tour live", "live tour"
     )
     if (phrases.any { t == it || t.startsWith("$it ") || t.endsWith(" $it") || t.contains(" $it ") })
         return true
-    if (t.endsWith(" live")) return true
-    if (Regex("""(?i)[\(\[]\s*(ep|single)\s*[\)\]]\s*$""").containsMatchIn(title)) return true
-    if (Regex("""(?i)\s[-–—]\s*(ep|single)\s*$""").containsMatchIn(title)) return true
+    // EP oficial ENTRA (todos); single não. EP ao vivo/acústico/
+    // coletânea já caiu nas regras acima.
+    if (RE_SINGLE_PAREN.containsMatchIn(title)) return true
+    if (RE_SINGLE_SUFFIX.containsMatchIn(title)) return true
     return false
 }
 
@@ -188,6 +373,40 @@ object PagerLayout {
     /** O deslocamento está encaixado numa aba inteira? */
     fun isSnapped(scrollX: Int, pageWidthPx: Int): Boolean =
         pageWidthPx > 0 && scrollX >= 0 && scrollX % pageWidthPx == 0
+
+    /**
+     * Pager recém-criado (voltar de álbum/item p/ as abas, refresh,
+     * rotação) nasce sem largura: o encaixe na aba atual fica PENDENTE
+     * até medir/layout. Sem isso ele fica em scrollX=0 mostrando o
+     * Início com o menu marcando outra aba (bug usuário 2026-12-24:
+     * Conquistas no menu, Início no conteúdo) e o deslize seguinte
+     * atravessa as abas do meio, parecendo telas sobrepostas.
+     * Devolve o deslocamento a aplicar quando já há largura, ou null
+     * se ainda não dá / usuário está arrastando.
+     */
+    fun pendingSnapOffset(
+        pending: Boolean, currentPage: Int, pageWidthPx: Int,
+        pageCount: Int, dragging: Boolean
+    ): Int? = if (pending && !dragging && pageWidthPx > 0 && pageCount > 0)
+        snapOffsetPx(currentPage, pageWidthPx, pageCount) else null
+
+    /**
+     * Toque no menu para aba distante vai DIRETO, sem deslizar pelas
+     * intermediárias (usuário, 2026-12-25: Início→Perfil passava por
+     * Bandas e Conquistas, com travamento e telas sobrepostas).
+     * Animação só entre abas vizinhas; deslize do dedo é outro caminho.
+     */
+    fun menuJumpIsDirect(fromPage: Int, toPage: Int): Boolean =
+        kotlin.math.abs(toPage - fromPage) > 1
+
+    fun shouldAnimateMenuJump(fromPage: Int, toPage: Int, animate: Boolean): Boolean =
+        animate && !menuJumpIsDirect(fromPage, toPage)
+
+    /** Conteúdo e menu sincronizados? (aba visível = aba do menu) */
+    fun menuInSync(scrollX: Int, pageWidthPx: Int, pageCount: Int, menuPage: Int): Boolean =
+        isSnapped(scrollX, pageWidthPx) &&
+            indicatorPage(scrollX, pageWidthPx, pageCount) ==
+                menuPage.coerceIn(0, maxOf(0, pageCount - 1))
 }
 
 /**
@@ -228,10 +447,10 @@ fun Band.missingCoverCount(exists: (String?) -> Boolean): Int =
  * de novo. Devolve o código da ação que a tela deve mostrar.
  */
 fun coverFeedbackAction(changed: Int, missingAfter: Int, failed: Boolean): String = when {
-    missingAfter > 0 && changed == 0 -> "retry-dialog"
+    missingAfter > 0 && changed == 0 -> "retry-toast"
     changed > 0 && missingAfter == 0 -> "updated-all"
     changed > 0 -> "updated-partial"
-    failed -> "retry-dialog"
+    failed -> "retry-toast"
     else -> "none-missing"
 }
 
@@ -249,7 +468,7 @@ object MainLayout {
     const val MENU_OUTER_DP = 92      // 6 topo + barra 72 + 14 baixo
     const val MENU_INDICATOR_DP = 56  // pílula: barra menos padding 8+8
     const val GEAR_TOUCH_DP = 48      // alvo de toque continua 48dp
-    const val GEAR_DRAW_DP = 14       // desenho discreto, como no Muse
+    const val GEAR_DRAW_DP = 21       // discreto, mas visível (usuário: 14 ficou pequeno demais)
     const val MENU_ITEMS = 4
 
     /** Altura que sobra para o conteúdo (pager) numa tela de [screenDp]. */
@@ -280,16 +499,101 @@ object VisualDesign {
     const val LOGO_HEADER_DP = 52
     const val LOGO_HEADER_WIDTH_DP = 86 // vinil + rastros de luz (arte larga)
     const val RING_DP = 112
-    const val MEDAL_HOME_DP = 104
-    const val MEDAL_TROPHIES_WIDTH_DP = 240
+    const val MEDAL_HOME_DP = 116
+    /** Card de Platina em Conquistas: compacto, em linha (v2.4.0). */
+    const val MEDAL_TROPHIES_WIDTH_DP = 148
+    const val MEDAL_TROPHIES_HEIGHT_DP = 152
     const val TITLE_SP = 24
     const val SECTION_SP = 19
+    /**
+     * Platina (usuário, 2026-12-25, rascunho aprovado): disco prateado
+     * brilhante, centro LIMPO só com o furo pequeno do vinil e a capa
+     * QUADRADA, nítida, com borda dourada, sobreposta na lateral
+     * inferior direita do disco. Nada de capa no miolinho.
+     * O Disco de Ouro fica como estava (centro de 36%), só mais nítido.
+     */
+    const val GOLD_CENTER_ART_FRACTION = 0.36f   // Ouro: como estava
+    /** Furo central do vinil (pequeno, no centro limpo da Platina). */
+    const val TROPHY_HOLE_FRACTION = 0.045f
+    /** Lado da capa lateral da Platina, em fração do RAIO do disco. */
+    const val PLATINA_COVER_SIDE_R = 0.88f
+    /** Canto superior esquerdo da capa lateral, em fração do raio. */
+    const val PLATINA_COVER_LEFT_R = 0.30f
+    const val PLATINA_COVER_TOP_R = 0.16f
     /** Engrenagem discreta: desenho bem menor que o alvo de toque. */
     fun gearIsDiscreet(): Boolean =
-        MainLayout.GEAR_DRAW_DP <= 14 && MainLayout.GEAR_TOUCH_DP == 48 &&
-            MainLayout.GEAR_DRAW_DP * 3 <= MainLayout.GEAR_TOUCH_DP
+        MainLayout.GEAR_DRAW_DP in 20..22 && MainLayout.GEAR_TOUCH_DP == 48 &&
+            MainLayout.GEAR_DRAW_DP * 2 <= MainLayout.GEAR_TOUCH_DP
     /** Padding que centra o desenho da engrenagem no alvo de 48dp. */
     fun gearPaddingDp(): Int = (MainLayout.GEAR_TOUCH_DP - MainLayout.GEAR_DRAW_DP) / 2
+}
+
+/**
+ * Geometria pura do troféu e da aba Conquistas (v2.4.0), testável sem
+ * Android: a capa lateral da Platina nunca sai da view, o card de
+ * Platina é compacto e os Discos de Ouro recentes cabem 3 por tela
+ * sem o terceiro cortado, em qualquer largura.
+ */
+object TrophyLayout {
+    /** Retângulo da capa lateral da Platina: [left, top, right, bottom]. */
+    fun platinaCoverRect(cx: Float, cy: Float, r: Float): FloatArray {
+        val side = r * VisualDesign.PLATINA_COVER_SIDE_R
+        val left = cx + r * VisualDesign.PLATINA_COVER_LEFT_R
+        val top = cy + r * VisualDesign.PLATINA_COVER_TOP_R
+        return floatArrayOf(left, top, left + side, top + side)
+    }
+
+    /** Largura total da composição Platina (disco + capa) em raios. */
+    fun platinaWidthR(): Float =
+        1f + VisualDesign.PLATINA_COVER_LEFT_R + VisualDesign.PLATINA_COVER_SIDE_R
+
+    /**
+     * Raio e centro do disco p/ caber numa view [widthPx]x[heightPx]:
+     * devolve [cx, cy, r]. Com nome embaixo, reserva a faixa do nome;
+     * a capa lateral (que passa da borda direita do disco) fica dentro.
+     */
+    fun platinaFit(widthPx: Float, heightPx: Float, showName: Boolean): FloatArray {
+        val r = minOf(
+            widthPx / (platinaWidthR() + 0.08f),
+            heightPx / if (showName) 2.62f else 2.14f
+        )
+        // centra disco+capa: sobra maior à direita por causa da capa
+        val cx = widthPx / 2f - r * (platinaWidthR() - 2f) / 2f
+        val cy = r + heightPx * 0.02f
+        return floatArrayOf(cx, cy, r)
+    }
+
+    /** A composição inteira (disco, capa e nome) cabe na view? */
+    fun platinaFits(widthPx: Float, heightPx: Float, showName: Boolean): Boolean {
+        val (cx, cy, r) = platinaFit(widthPx, heightPx, showName)
+        val cover = platinaCoverRect(cx, cy, r)
+        val nameBaseline = cy + r * 1.42f
+        return cx - r >= 0f && cover[2] <= widthPx &&
+            cy - r >= 0f && cover[3] <= heightPx &&
+            (!showName || nameBaseline <= heightPx)
+    }
+
+    /**
+     * Largura de cada célula de "Discos de Ouro recentes": exatamente
+     * 3 células cabem na largura útil (tela menos padding da página),
+     * então o terceiro card nunca fica cortado; o resto rola.
+     */
+    fun recentGoldCellDp(screenWidthDp: Int): Int {
+        val usable = screenWidthDp - 32 // padding da página (16+16)
+        val cell = (usable - 20) / 3     // 2 espaços de 10dp entre 3
+        return cell.coerceIn(80, 140)
+    }
+
+    /** Ícone do Ouro dentro da célula (padding 10dp de cada lado). */
+    fun recentGoldIconDp(screenWidthDp: Int): Int =
+        (recentGoldCellDp(screenWidthDp) - 20).coerceAtLeast(64)
+
+    /** Altura do card de Platina em Conquistas (linha compacta). */
+    fun platinaCardHeightDp(): Int = VisualDesign.MEDAL_TROPHIES_HEIGHT_DP + 28
+
+    /** Card compacto: bem menos que meia tela comum (640dp). */
+    fun platinaCardIsCompact(screenHeightDp: Int): Boolean =
+        platinaCardHeightDp() * 3 <= screenHeightDp
 }
 
 /**
@@ -375,4 +679,24 @@ object Subgenre {
         val bk = normKey(b)
         return specific.firstOrNull { it.first == bk }?.second ?: b
     }
+}
+
+
+/**
+ * Desempenho das capas (delay v2.2.4, usuário 2026-12-24): só busca o
+ * que falta; tentativa que falhou fica registrada por [VALIDITY_MS] e
+ * NÃO repete a cada abertura (botão manual força). Capas presentes =
+ * zero rede. Puro e testável.
+ */
+object CoverPerf {
+    const val VALIDITY_MS = 24L * 60 * 60 * 1000
+    const val MAX_PARALLEL_BANDS = 3
+    const val MAX_MUSICBRAINZ_PER_RUN = 5
+    fun attemptKey(band: String, album: String?): String =
+        "${normKey(band)}|${if (album == null) "@foto" else normKey(album)}"
+    fun shouldTry(lastAttemptTs: Long, now: Long, force: Boolean): Boolean =
+        force || lastAttemptTs <= 0 || now - lastAttemptTs >= VALIDITY_MS
+    /** Quantas buscas de rede uma banda precisa: 0 se nada falta. */
+    fun networkNeeded(missing: Int, eligible: Int): Int =
+        if (missing <= 0) 0 else eligible.coerceIn(0, missing)
 }

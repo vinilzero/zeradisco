@@ -17,7 +17,7 @@ class HttpException(val code: Int, url: String) : Exception("HTTP $code em $url"
 
 /** Rede simples (sem bibliotecas): GET JSON/texto e download de imagens. */
 object Net {
-    const val UA = "ZeraDisco/2.1.3 (Android; https://github.com/vinilzero/zeradisco)"
+    const val UA = "ZeraDisco/2.4.0 (Android; https://github.com/vinilzero/zeradisco)"
     private const val MAX_TEXT_BYTES = 16L * 1024 * 1024
     private const val MAX_IMAGE_BYTES = 6L * 1024 * 1024
     @Volatile private var lastMbCall = 0L
@@ -46,14 +46,16 @@ object Net {
         return buf.toByteArray()
     }
 
-    fun httpGet(url: String, musicBrainz: Boolean = false): String {
+    /** [fast]: busca de capas — timeout curto e sem repetir 3x (delay v2.2.4). */
+    fun httpGet(url: String, musicBrainz: Boolean = false, fast: Boolean = false): String {
         if (musicBrainz) throttleMusicBrainz()
         var lastErr: Exception? = null
-        repeat(3) { attempt ->
+        repeat(if (fast) 1 else 3) { attempt ->
+            var conn: HttpURLConnection? = null
             try {
-                val conn = URL(url).openConnection() as HttpURLConnection
-                conn.connectTimeout = 15000
-                conn.readTimeout = 20000
+                conn = URL(url).openConnection() as HttpURLConnection
+                conn.connectTimeout = if (fast) 6000 else 15000
+                conn.readTimeout = if (fast) 8000 else 20000
                 conn.setRequestProperty("User-Agent", UA)
                 conn.setRequestProperty("Accept", "application/json")
                 val code = conn.responseCode
@@ -74,7 +76,9 @@ object Net {
                 throw e
             } catch (e: Exception) {
                 lastErr = e
-                if (attempt < 2) Thread.sleep(800L * (attempt + 1))
+                if (attempt < 2 && !fast) Thread.sleep(800L * (attempt + 1))
+            } finally {
+                try { conn?.disconnect() } catch (e: Exception) { /* ok */ }
             }
         }
         throw lastErr ?: Exception("rede indisponível")
@@ -97,12 +101,20 @@ object Net {
         return File(File(ctx.filesDir, "covers"), fileName)
     }
 
+    // cache de existência: conferir 97 capas abrindo arquivo a cada
+    // tela/busca pesava na navegação; chave = nome+tamanho+modificação
+    private val existsCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
     fun coverExists(ctx: Context, fileName: String?): Boolean {
         val f = coverFile(ctx, fileName) ?: return false
         if (!f.exists() || f.length() == 0L) return false
-        return try {
+        val key = "$fileName|${f.length()}|${f.lastModified()}"
+        existsCache[key]?.let { return it }
+        val ok = try {
             f.inputStream().use { isImageBytes(it.readNBytesCompat(16)) }
         } catch (e: Exception) { false }
+        if (existsCache.size > 512) existsCache.clear()
+        existsCache[key] = ok
+        return ok
     }
 
     private fun InputStream.readNBytesCompat(n: Int): ByteArray {
@@ -128,21 +140,32 @@ object Net {
             val out = File(dir, fileName)
             if (coverExists(ctx, fileName)) return fileName
             val conn = URL(url).openConnection() as HttpURLConnection
-            conn.connectTimeout = 15000
-            conn.readTimeout = 20000
+            try {
+            conn.connectTimeout = 8000
+            conn.readTimeout = 10000
             conn.setRequestProperty("User-Agent", UA)
             conn.instanceFollowRedirects = true
             if (conn.responseCode !in 200..299) return null
             val bytes = conn.inputStream.use { readLimited(it, MAX_IMAGE_BYTES) }
             if (!isImageBytes(bytes)) return null
-            val tmp = File(dir, "$fileName.tmp")
+            // tmp único: downloads paralelos da mesma capa não colidem
+            val tmp = File(dir, "$fileName.${Thread.currentThread().id}.tmp")
             FileOutputStream(tmp).use { it.write(bytes) }
             if (!tmp.renameTo(out)) {
                 FileOutputStream(out).use { it.write(bytes) }
                 tmp.delete()
             }
-            synchronized(bitmapCache) { bitmapCache.remove(fileName) }
+            // invalida TODOS os tamanhos em cache desta capa
+            // (antes removia só a chave sem "@tamanho": capa nova
+            // continuava mostrando a antiga/placeholder em memória)
+            synchronized(bitmapCache) {
+                bitmapCache.keys.removeAll { it.startsWith("$fileName@") }
+            }
+            existsCache.keys.removeAll { it.startsWith("$fileName|") }
             fileName
+            } finally {
+                try { conn.disconnect() } catch (e: Exception) { /* ok */ }
+            }
         } catch (e: Exception) {
             null
         }
@@ -150,9 +173,15 @@ object Net {
 
     // ---------- capas: decodificação reduzida + cache + fora da thread da tela ----------
 
-    private val bitmapCache = object : LinkedHashMap<String, Bitmap>(32, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>) =
-            size > 48
+    // cache limitado por BYTES (~16 MB), não por contagem: a mesma capa
+    // em vários tamanhos não estoura a memória
+    private val bitmapCache = LinkedHashMap<String, Bitmap>(32, 0.75f, true)
+    private fun trimBitmapCache() {
+        var bytes = bitmapCache.values.sumOf { (it.width.toLong() * it.height * 4) }
+        val it = bitmapCache.entries.iterator()
+        while (bytes > 16L * 1024 * 1024 && it.hasNext()) {
+            val e = it.next(); bytes -= (e.value.width.toLong() * e.value.height * 4); it.remove()
+        }
     }
     private val imagePool = Executors.newFixedThreadPool(3)
 
@@ -169,10 +198,12 @@ object Net {
             while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxPx) sample *= 2
             BitmapFactory.decodeFile(
                 f.absolutePath,
+                // nitidez (usuário, 2026-12-25): decodificação no
+                // tamanho pedido, sem redução extra
                 BitmapFactory.Options().apply { inSampleSize = sample }
             )
         } catch (e: Exception) { null }
-        if (bmp != null) synchronized(bitmapCache) { bitmapCache[key] = bmp }
+        if (bmp != null) synchronized(bitmapCache) { bitmapCache[key] = bmp; trimBitmapCache() }
         return bmp
     }
 
@@ -180,16 +211,61 @@ object Net {
      * Carrega a capa fora da thread principal e só aplica se a view ainda
      * estiver esperando aquela imagem (tag confere).
      */
+    /**
+     * Bitmap só do cache (nunca decodifica na thread da tela). Se o
+     * tamanho exato não está em cache, reaproveita outro tamanho da
+     * mesma capa — antes a capa "sumia" (ex.: 3º Disco de Ouro
+     * recente) só porque estava em cache noutro tamanho.
+     */
+    fun cachedBitmap(fileName: String?, maxPx: Int = 512): Bitmap? {
+        if (fileName.isNullOrEmpty()) return null
+        return synchronized(bitmapCache) {
+            bitmapCache["$fileName@$maxPx"]
+                ?: bitmapCache.entries
+                    .filter { it.key.startsWith("$fileName@") }
+                    .maxByOrNull { it.value.width }?.value
+        }
+    }
+
+    // quem espera a mesma capa: fila de callbacks por chave (antes
+    // era poll de 1s no cache e a capa sumia em silêncio)
+    private val waiters = HashMap<String, MutableList<(Bitmap?) -> Unit>>()
+
+    private fun decodeAsync(
+        ctx: Context, fileName: String, maxPx: Int, cb: (Bitmap?) -> Unit
+    ) {
+        cachedBitmap(fileName, maxPx)?.let { cb(it); return }
+        val key = "$fileName@$maxPx"
+        val first = synchronized(waiters) {
+            val list = waiters.getOrPut(key) { mutableListOf() }
+            list.add(cb)
+            list.size == 1
+        }
+        if (!first) return
+        val appCtx = ctx.applicationContext
+        imagePool.execute {
+            val bmp = try { coverBitmap(appCtx, fileName, maxPx) }
+                catch (e: Exception) { null }
+            val callbacks = synchronized(waiters) { waiters.remove(key) }
+            callbacks?.forEach { it(bmp) }
+        }
+    }
+
+    /** Decodifica fora da tela e entrega no callback (thread da view). */
+    fun loadBitmapAsync(ctx: Context, fileName: String?, maxPx: Int, view: android.view.View, cb: (Bitmap) -> Unit) {
+        if (fileName.isNullOrEmpty()) return
+        decodeAsync(ctx, fileName, maxPx) { bmp ->
+            if (bmp != null) view.post { cb(bmp) }
+        }
+    }
+
     fun loadCoverInto(ctx: Context, fileName: String?, view: ImageView, maxPx: Int = 384) {
         if (fileName.isNullOrEmpty()) return
-        val appCtx = ctx.applicationContext
         view.tag = fileName
-        synchronized(bitmapCache) {
-            bitmapCache["$fileName@$maxPx"]?.let { view.setImageBitmap(it); return }
-        }
-        imagePool.execute {
-            val bmp = coverBitmap(appCtx, fileName, maxPx) ?: return@execute
-            view.post { if (view.tag == fileName) view.setImageBitmap(bmp) }
+        decodeAsync(ctx, fileName, maxPx) { bmp ->
+            if (bmp != null) view.post {
+                if (view.tag == fileName) view.setImageBitmap(bmp)
+            }
         }
     }
 }

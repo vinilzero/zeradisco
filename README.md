@@ -5,9 +5,11 @@ acompanhar, marca as faixas ouvidas e conquista **Disco de Ouro** por álbum
 completo e **Platina** ao completar 100% da discografia de uma banda.
 
 O registro **nasce vazio** — nenhum artista pré-carregado. Você seleciona
-os artistas manualmente pela busca e a discografia de estúdio completa
+os artistas manualmente pela busca e a discografia completa (álbuns de estúdio + EPs oficiais; ao vivo, acústico, coletânea, single, remix, bootleg e especiais fora)
 entra de uma vez, com capas e faixas (iTunes, Deezer, MusicBrainz e
-Cover Art Archive).
+Cover Art Archive). Quem decide o que entra é o **tipo oficial do
+lançamento** (MusicBrainz primary/secondary type e Deezer record_type),
+não o nome do álbum.
 
 ## O que ele faz
 
@@ -98,5 +100,5 @@ MIT — veja [LICENSE](LICENSE). Contribuições são bem-vindas: veja
 
 ## Testes
 
-`./tests/run.sh` roda a suíte (89 verificações) sem rede: fixtures e
+`./tests/run.sh` roda a suíte (358 verificações) sem rede: fixtures e
 stubs ficam no repositório em `tests/`.

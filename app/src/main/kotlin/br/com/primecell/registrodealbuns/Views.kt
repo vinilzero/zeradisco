@@ -39,7 +39,7 @@ object Palette {
 }
 
 /**
- * Artes reaproveitadas das referências aprovadas pelo Bruno (mesmas imagens
+ * Artes reaproveitadas das referências aprovadas pelo usuário (mesmas imagens
  * da versão Muse: fundo de show roxo com plateia, logo vinil+troféu,
  * moldura Platina e medalha dourada), embutidas em assets/art (arquivos .b64)
  * (texto, para o código público no GitHub carregar as artes junto).
@@ -74,6 +74,7 @@ object ConcertArt {
 /** Fundo da tela: show roxo com plateia no topo, escurecendo p/ o conteúdo. */
 class ConcertBackdrop(ctx: Context) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val art: Bitmap? by lazy { ConcertArt.get(context) }
     override fun onDraw(c: Canvas) {
         p.shader = LinearGradient(
             0f, 0f, 0f, height.toFloat(),
@@ -84,7 +85,7 @@ class ConcertBackdrop(ctx: Context) : View(ctx) {
         )
         c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), p)
         p.shader = null
-        ConcertArt.get(context)?.let { art ->
+        art?.let { art ->
             val topH = height * 0.34f
             val scale = maxOf(width.toFloat() / art.width, topH / art.height)
             val w = art.width * scale; val h = art.height * scale
@@ -113,21 +114,24 @@ class ConcertFrame(
 ) :
     FrameLayout(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val art: Bitmap? by lazy { ConcertArt.get(context) }
+    private val clipPath = Path()
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     override fun dispatchDraw(canvas: Canvas) {
         val r = dp(radiusDp).toFloat()
         val rect = RectF(0f, 0f, width.toFloat(), height.toFloat())
         val save = canvas.save()
-        val clip = Path().apply { addRoundRect(rect, r, r, Path.Direction.CW) }
-        canvas.clipPath(clip)
+        clipPath.reset()
+        clipPath.addRoundRect(rect, r, r, Path.Direction.CW)
+        canvas.clipPath(clipPath)
         p.shader = LinearGradient(
             0f, 0f, 0f, height.toFloat(),
             Color.parseColor("#2A1052"), Color.parseColor("#0D0524"), Shader.TileMode.CLAMP
         )
         canvas.drawRect(rect, p)
         p.shader = null
-        ConcertArt.get(context)?.let { art ->
+        art?.let { art ->
             val scale = maxOf(width.toFloat() / art.width, height.toFloat() / art.height)
             val w = art.width * scale; val h = art.height * scale
             val dst = RectF((width - w) / 2, (height - h) / 2, (width + w) / 2, (height + h) / 2)
@@ -138,6 +142,9 @@ class ConcertFrame(
         p.alpha = (veil * 255).toInt()
         canvas.drawRect(rect, p)
         p.alpha = 255
+        // filhos também recortados pelos cantos do card: nada desenha
+        // fora do card durante a rolagem (sobreposição v2.3.0)
+        super.dispatchDraw(canvas)
         canvas.restoreToCount(save)
         // brilho dourado/roxo na borda, como nos cards da referência
         p.style = Paint.Style.STROKE
@@ -153,11 +160,10 @@ class ConcertFrame(
         )
         p.shader = null
         p.style = Paint.Style.FILL
-        super.dispatchDraw(canvas)
     }
 }
 
-/** Logo aprovado pelo Bruno (2026-12-24): vinil preto com sulcos, centro
+/** Logo aprovado pelo usuário (2026-12-24): vinil preto com sulcos, centro
  *  amarelo/dourado com furo e rastros de luz laranja à esquerda — recorte
  *  da imagem que ele mandou (logo_vinyl); desenho vetorial é só reserva. */
 class LogoView(ctx: Context) : View(ctx) {
@@ -412,13 +418,16 @@ class ColumnChartView(
         if (values.isEmpty()) return
         val maxV = maxOf(1, values.max())
         val labelH = height * 0.16f
+        val topReserve = height * 0.14f // valor da maior coluna não corta
         val chartH = height - labelH
         val slot = width.toFloat() / values.size
         val barW = slot * 0.58f
         p.textAlign = Paint.Align.CENTER
+        p.color = Palette.BORDER; p.strokeWidth = 1.5f
+        c.drawLine(0f, chartH, width.toFloat(), chartH, p)
         for (i in values.indices) {
             val x = slot * i + (slot - barW) / 2
-            val h = if (values[i] == 0) 3f else chartH * values[i] / maxV
+            val h = if (values[i] == 0) 3f else (chartH - topReserve) * values[i] / maxV
             p.shader = LinearGradient(
                 x, chartH - h, x, chartH,
                 intArrayOf(Palette.GOLD_LIGHT, Palette.GOLD, Palette.PURPLE),
@@ -433,7 +442,8 @@ class ColumnChartView(
                 c.drawText("${values[i]}", x + barW / 2, chartH - h - 4f, p)
                 p.isFakeBoldText = false
             }
-            if (i % 2 == 1 || values.size <= 7) {
+            // só extremos + hoje: dd/MM em toda coluna sobrepunha
+            if (i == 0 || i == values.lastIndex || i == values.size / 2) {
                 p.color = Palette.MUTED; p.textSize = height * 0.075f
                 c.drawText(labels.getOrElse(i) { "" }, x + barW / 2, height - 2f, p)
             }
@@ -442,60 +452,78 @@ class ColumnChartView(
 }
 
 /**
- * Disco de premiação cartunista (ajustes do Bruno, 2026-12-24):
- * somente o disco, sem quadro/moldura, nome embaixo (DISCO DE OURO /
- * PLATINA), estilo desenho animado combinando com o restante do
- * programa (roxo de show, dourado vivo): contorno grosso, cores
- * chapadas, brilho grande, estrelinhas; arte da ilustração aprovada
- * (disc_gold/disc_platina) embutida, arte da banda no centro.
+ * Disco de premiação (rascunho aprovado pelo usuário, 2026-12-25):
+ * - PLATINA: disco prateado BRILHANTE com sulcos e reflexos metálicos,
+ *   centro limpo só com o furo pequeno do vinil e a capa do álbum
+ *   QUADRADA, nítida, com borda dourada, sobreposta na lateral
+ *   inferior direita. Nada de capa no miolinho.
+ * - OURO: como estava (capa redonda no centro), só mais nítido
+ *   (filtro bilinear + recorte central sem distorcer).
+ * Arte das referências (disc_gold/disc_platina) segue embutida.
+ *
+ * Causa do disco cinza fosco/lavado na v2.3.0: a sombra deixava o
+ * alfa do Paint em 90 e o corpo do disco (gradiente) era desenhado
+ * translúcido sobre o fundo escuro. Agora o alfa é restaurado p/ 255
+ * antes do corpo e a capa é desenhada com filtro bilinear.
  */
 fun drawAwardDisc(
     c: Canvas, cx: Float, cy: Float, r: Float,
     platina: Boolean, art: Bitmap?, p: Paint
 ) {
-    // sombra
+    p.isFilterBitmap = true
+    p.isDither = true
+    // sombra (alfa próprio; restaurado logo abaixo)
     p.style = Paint.Style.FILL; p.shader = null
     p.color = Color.argb(90, 0, 0, 0)
     c.drawCircle(cx, cy + r * 0.045f, r, p)
-    // corpo do disco: ouro vivo ou platina prateada
-    p.shader = LinearGradient(
+    p.alpha = 255
+    // corpo do disco: platina prateada brilhante (reflexo varrido,
+    // como metal polido) ou ouro vivo como estava
+    p.shader = if (platina) android.graphics.SweepGradient(
+        cx, cy,
+        intArrayOf(
+            Color.parseColor("#FFFFFF"), Color.parseColor("#C9D4E8"),
+            Color.parseColor("#F4F7FC"), Color.parseColor("#8FA3C4"),
+            Color.parseColor("#E8EEF8"), Color.parseColor("#A9BAD6"),
+            Color.parseColor("#FFFFFF")
+        ),
+        floatArrayOf(0f, 0.18f, 0.38f, 0.55f, 0.72f, 0.88f, 1f)
+    ) else LinearGradient(
         cx - r, cy - r, cx + r, cy + r,
-        if (platina) intArrayOf(
-            Color.parseColor("#FFFFFF"), Color.parseColor("#DDE5F2"),
-            Color.parseColor("#9FB0CC"), Color.parseColor("#E9EFF9")
-        ) else intArrayOf(
+        intArrayOf(
             Color.parseColor("#FFF0A0"), Color.parseColor("#FFC21C"),
             Color.parseColor("#C98A00"), Color.parseColor("#FFE27A")
         ),
         null, Shader.TileMode.CLAMP
     )
     c.drawCircle(cx, cy, r, p)
-    p.shader = null
-    // sulcos do vinil
+    p.shader = null; p.alpha = 255
+    // sulcos do vinil (finos, alternando luz e sombra do metal)
     p.style = Paint.Style.STROKE
-    for (i in 0..7) {
-        val rr = r * (0.46f + i * 0.068f)
-        p.color = if (platina) Color.argb(70, 70, 88, 120)
-                  else Color.argb(65, 100, 60, 0)
-        p.strokeWidth = maxOf(1f, r * 0.008f)
+    for (i in 0..13) {
+        val rr = r * (0.40f + i * 0.042f)
+        p.color = if (platina) {
+            if (i % 2 == 0) Color.argb(56, 70, 88, 120)
+            else Color.argb(70, 255, 255, 255)
+        } else Color.argb(65, 100, 60, 0)
+        p.strokeWidth = maxOf(1f, r * 0.007f)
         c.drawCircle(cx, cy, rr, p)
     }
     // borda externa
-    // contorno cartunista grosso, no roxo escuro do programa
     p.color = Color.parseColor("#1B0B3D")
-    p.strokeWidth = maxOf(2f, r * 0.035f)
+    p.strokeWidth = maxOf(2f, r * 0.030f)
     c.drawCircle(cx, cy, r * 0.985f, p)
-    p.color = if (platina) Color.parseColor("#E9EFF9")
+    p.color = if (platina) Color.parseColor("#FFFFFF")
               else Color.parseColor("#FFE27A")
     p.strokeWidth = maxOf(1f, r * 0.014f)
     c.drawCircle(cx, cy, r * 0.945f, p)
-    // estrelinhas cartunistas ao redor do disco
+    // estrelinhas ao redor do disco (dentro da composição)
     p.style = Paint.Style.FILL
     p.color = if (platina) Color.parseColor("#E9EFF9") else Palette.GOLD_LIGHT
     for ((sx, sy, ss) in listOf(
-        Triple(cx - r * 1.02f, cy - r * 0.72f, r * 0.10f),
-        Triple(cx + r * 1.04f, cy - r * 0.45f, r * 0.13f),
-        Triple(cx + r * 0.92f, cy + r * 0.78f, r * 0.09f)
+        Triple(cx - r * 0.98f, cy - r * 0.72f, r * 0.09f),
+        Triple(cx + r * 0.96f, cy - r * 0.52f, r * 0.11f),
+        Triple(cx - r * 0.92f, cy + r * 0.66f, r * 0.08f)
     )) {
         val star = Path().apply {
             moveTo(sx, sy - ss); quadTo(sx, sy, sx + ss, sy)
@@ -504,52 +532,115 @@ fun drawAwardDisc(
         }
         c.drawPath(star, p)
     }
-    // reflexos de luz no disco
+    // reflexos de luz no disco (setores claros do metal)
     p.style = Paint.Style.FILL
-    p.color = Color.argb(if (platina) 110 else 80, 255, 255, 255)
+    p.color = Color.argb(if (platina) 96 else 80, 255, 255, 255)
     c.drawArc(RectF(cx - r * 0.92f, cy - r * 0.92f, cx + r * 0.92f, cy + r * 0.92f),
         195f, 42f, true, p)
-    p.color = Color.argb(45, 255, 255, 255)
+    p.color = Color.argb(42, 255, 255, 255)
     c.drawArc(RectF(cx - r * 0.92f, cy - r * 0.92f, cx + r * 0.92f, cy + r * 0.92f),
         15f, 42f, true, p)
-    // rótulo central com a arte da banda
-    val lr = r * 0.40f
-    p.shader = LinearGradient(
-        cx - lr, cy - lr, cx + lr, cy + lr,
-        if (platina) intArrayOf(Color.parseColor("#2A3550"), Color.parseColor("#141B2E"))
-        else intArrayOf(Color.parseColor("#FFF3C4"), Color.parseColor("#FFD34D")),
-        null, Shader.TileMode.CLAMP
+    p.alpha = 255
+    if (platina) {
+        // centro limpo: rótulo prateado liso + furo pequeno do vinil
+        val lr = r * 0.34f
+        p.shader = LinearGradient(cx - lr, cy - lr, cx + lr, cy + lr,
+            intArrayOf(
+                Color.parseColor("#F4F7FC"), Color.parseColor("#B9C7DE"),
+                Color.parseColor("#E8EEF8")
+            ), null, Shader.TileMode.CLAMP)
+        p.style = Paint.Style.FILL
+        c.drawCircle(cx, cy, lr, p)
+        p.shader = null; p.alpha = 255
+        p.style = Paint.Style.STROKE
+        p.color = Color.argb(120, 70, 88, 120)
+        p.strokeWidth = maxOf(1f, r * 0.010f)
+        c.drawCircle(cx, cy, lr, p)
+        c.drawCircle(cx, cy, lr * 0.72f, p)
+        // capa quadrada nítida na lateral inferior direita (rascunho)
+        drawPlatinaSideCover(c, cx, cy, r, art, p)
+    } else {
+        // Ouro como estava: capa redonda no centro, agora nítida e
+        // com recorte central (sem esticar foto retangular)
+        val lr = r * VisualDesign.GOLD_CENTER_ART_FRACTION
+        p.style = Paint.Style.FILL; p.shader = null; p.alpha = 255
+        if (art != null) {
+            val save = c.save()
+            val clip = Path().apply { addCircle(cx, cy, lr, Path.Direction.CW) }
+            c.clipPath(clip)
+            c.drawBitmap(art, centerCropSrc(art), RectF(cx - lr, cy - lr, cx + lr, cy + lr), p)
+            c.restoreToCount(save)
+        } else {
+            p.shader = LinearGradient(cx - lr, cy - lr, cx + lr, cy + lr,
+                intArrayOf(Color.parseColor("#2A1458"), Color.parseColor("#12082B")),
+                null, Shader.TileMode.CLAMP)
+            c.drawCircle(cx, cy, lr, p)
+            p.shader = null; p.alpha = 255
+        }
+        p.style = Paint.Style.STROKE
+        p.color = Color.parseColor("#FFE27A")
+        p.strokeWidth = maxOf(1.5f, r * 0.018f)
+        c.drawCircle(cx, cy, lr, p)
+    }
+    // furo central do vinil (pequeno; na Platina, no centro limpo)
+    p.style = Paint.Style.FILL; p.shader = null; p.alpha = 255
+    p.color = Color.parseColor("#12082B")
+    c.drawCircle(cx, cy, r * VisualDesign.TROPHY_HOLE_FRACTION, p)
+    p.style = Paint.Style.STROKE
+    p.color = if (platina) Color.parseColor("#8FA3C4") else Color.parseColor("#FFE27A")
+    p.strokeWidth = maxOf(1f, r * 0.010f)
+    c.drawCircle(cx, cy, r * VisualDesign.TROPHY_HOLE_FRACTION, p)
+    p.style = Paint.Style.FILL; p.alpha = 255
+}
+
+/** Recorte central quadrado da arte (capa/foto sem distorção). */
+fun centerCropSrc(art: Bitmap): Rect {
+    val side = minOf(art.width, art.height)
+    val left = (art.width - side) / 2
+    val top = (art.height - side) / 2
+    return Rect(left, top, left + side, top + side)
+}
+
+/**
+ * Capa quadrada da Platina sobreposta na lateral inferior direita do
+ * disco (rascunho aprovado, usuário 2026-12-25): nítida, cantos
+ * arredondados e borda dourada. Sem arte, fundo roxo do programa.
+ */
+fun drawPlatinaSideCover(
+    c: Canvas, cx: Float, cy: Float, r: Float, art: Bitmap?, p: Paint
+) {
+    val rectArr = TrophyLayout.platinaCoverRect(cx, cy, r)
+    val rect = RectF(rectArr[0], rectArr[1], rectArr[2], rectArr[3])
+    val side = rect.width()
+    val radius = side * 0.07f
+    p.isFilterBitmap = true
+    // sombra da capa sobre o disco/fundo
+    p.style = Paint.Style.FILL; p.shader = null
+    p.color = Color.argb(110, 0, 0, 0)
+    c.drawRoundRect(
+        RectF(rect.left, rect.top + side * 0.035f, rect.right, rect.bottom + side * 0.035f),
+        radius, radius, p
     )
-    c.drawCircle(cx, cy, lr, p)
-    p.shader = null
+    p.alpha = 255
     if (art != null) {
         val save = c.save()
-        val clip = Path().apply { addCircle(cx, cy, lr * 0.94f, Path.Direction.CW) }
+        val clip = Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) }
         c.clipPath(clip)
-        c.drawBitmap(art, null,
-            RectF(cx - lr * 0.94f, cy - lr * 0.94f, cx + lr * 0.94f, cy + lr * 0.94f), p)
+        c.drawBitmap(art, centerCropSrc(art), rect, p)
         c.restoreToCount(save)
     } else {
-        // rótulo premium da ilustração aprovada (sem rostinho)
-        p.style = Paint.Style.STROKE
-        p.color = if (platina) Color.argb(160, 90, 110, 150)
-                  else Color.argb(160, 140, 90, 0)
-        p.strokeWidth = maxOf(1.5f, lr * 0.05f)
-        c.drawCircle(cx, cy, lr * 0.78f, p)
+        p.shader = LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
+            intArrayOf(Color.parseColor("#2A1458"), Color.parseColor("#12082B")),
+            null, Shader.TileMode.CLAMP)
+        c.drawRoundRect(rect, radius, radius, p)
+        p.shader = null; p.alpha = 255
     }
+    // borda dourada
     p.style = Paint.Style.STROKE
-    p.color = if (platina) Color.parseColor("#E9EFF9") else Color.parseColor("#8A5E00")
-    p.strokeWidth = maxOf(1.5f, r * 0.018f)
-    c.drawCircle(cx, cy, lr, p)
-    // furo central do disco
-    p.style = Paint.Style.FILL
-    p.color = Color.parseColor("#12082B")
-    c.drawCircle(cx, cy, r * 0.055f, p)
-    p.style = Paint.Style.STROKE
-    p.color = if (platina) Color.parseColor("#9FB0CC") else Color.parseColor("#FFE27A")
-    p.strokeWidth = maxOf(1f, r * 0.012f)
-    c.drawCircle(cx, cy, r * 0.055f, p)
-    p.style = Paint.Style.FILL
+    p.color = Palette.GOLD
+    p.strokeWidth = maxOf(1.5f, side * 0.022f)
+    c.drawRoundRect(rect, radius, radius, p)
+    p.style = Paint.Style.FILL; p.alpha = 255
 }
 
 /** Disco de Ouro: disco dourado com sulcos e arte da banda. */
@@ -567,11 +658,14 @@ fun drawDiscName(
 ) {
     val label = if (platina) "PLATINA" else "DISCO DE OURO"
     p.shader = null; p.textAlign = Paint.Align.CENTER
-    p.isFakeBoldText = true; p.textSize = r * 0.34f
+    // letras elegantes e legíveis, combinando com o app (versão B)
+    p.typeface = android.graphics.Typeface.create("serif", android.graphics.Typeface.BOLD)
+    p.letterSpacing = 0.08f
+    p.isFakeBoldText = false; p.textSize = r * 0.34f
     while (p.measureText(label) > r * 2.05f && p.textSize > 8f) p.textSize *= 0.92f
     // sombra/contorno roxo escuro, como o restante do visual
     p.style = Paint.Style.STROKE; p.strokeJoin = Paint.Join.ROUND
-    p.strokeWidth = p.textSize * 0.22f; p.color = Color.parseColor("#1B0B3D")
+    p.strokeWidth = p.textSize * 0.10f; p.color = Color.parseColor("#1B0B3D")
     c.drawText(label, cx, baseline, p)
     p.style = Paint.Style.FILL
     p.shader = LinearGradient(cx, baseline - p.textSize, cx, baseline,
@@ -580,69 +674,138 @@ fun drawDiscName(
         null, Shader.TileMode.CLAMP)
     c.drawText(label, cx, baseline, p)
     p.shader = null; p.isFakeBoldText = false
+    p.typeface = null; p.letterSpacing = 0f
 }
 
 /** Nome PLATINA sob o disco (sem faixa/quadro). */
 fun drawPlatinaRibbon(c: Canvas, cx: Float, top: Float, r: Float, p: Paint) =
     drawDiscName(c, cx, top + r * 0.34f, r, platina = true, p = p)
 
-/** Disco da ilustração aprovada (recorte embutido) + arte no centro. */
+/**
+ * Compatibilidade: disco limpo com buraco no meio (versão B).
+ * A capa não vai mais no centro; vai quadrada abaixo do disco.
+ */
 fun drawIllustratedDisc(
     ctx: Context, c: Canvas, cx: Float, cy: Float, r: Float,
     platina: Boolean, art: Bitmap?, p: Paint
 ): Boolean {
-    val bmp = ArtAssets.get(ctx, if (platina) "disc_platina" else "disc_gold")
-        ?: return false
-    p.style = Paint.Style.FILL; p.shader = null
-    c.drawBitmap(bmp, null, RectF(cx - r, cy - r, cx + r, cy + r), p)
-    if (art != null) {
-        val lr = r * 0.36f
-        val save = c.save()
-        val clip = Path().apply { addCircle(cx, cy, lr, Path.Direction.CW) }
-        c.clipPath(clip)
-        c.drawBitmap(art, null, RectF(cx - lr, cy - lr, cx + lr, cy + lr), p)
-        c.restoreToCount(save)
-        p.style = Paint.Style.STROKE
-        p.color = if (platina) Color.parseColor("#E9EFF9") else Color.parseColor("#FFE27A")
-        p.strokeWidth = maxOf(1.5f, r * 0.02f)
-        c.drawCircle(cx, cy, lr, p)
-        p.style = Paint.Style.FILL; p.color = Color.parseColor("#12082B")
-        c.drawCircle(cx, cy, r * 0.05f, p)
-    }
+    drawAwardDisc(c, cx, cy, r, platina, null, p)
     return true
 }
 
-/** Disco de Platina grande (Início, Conquistas, celebração). */
-class MedalView(ctx: Context, val art: Bitmap?) : View(ctx) {
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+/** Capa quadrada da banda/álbum abaixo do disco, um pouquinho menor. */
+fun drawSquareCover(
+    c: Canvas, cx: Float, top: Float, side: Float,
+    platina: Boolean, art: Bitmap?, p: Paint
+) {
+    val rect = RectF(cx - side / 2, top, cx + side / 2, top + side)
+    val radius = side * 0.08f
+    p.style = Paint.Style.FILL; p.shader = null
+    // sombra
+    p.color = Color.argb(90, 0, 0, 0)
+    c.drawRoundRect(RectF(rect.left, rect.top + side * 0.03f, rect.right, rect.bottom + side * 0.03f), radius, radius, p)
+    p.alpha = 255; p.isFilterBitmap = true
+    if (art != null) {
+        val save = c.save()
+        val clip = Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) }
+        c.clipPath(clip)
+        c.drawBitmap(art, centerCropSrc(art), rect, p)
+        c.restoreToCount(save)
+    } else {
+        p.shader = LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
+            intArrayOf(Color.parseColor("#2A1458"), Color.parseColor("#12082B")),
+            null, Shader.TileMode.CLAMP)
+        c.drawRoundRect(rect, radius, radius, p)
+        p.shader = null
+    }
+    p.style = Paint.Style.STROKE
+    p.color = if (platina) Color.parseColor("#E9EFF9") else Palette.GOLD
+    p.strokeWidth = maxOf(1.5f, side * 0.025f)
+    c.drawRoundRect(rect, radius, radius, p)
+    p.style = Paint.Style.FILL
+}
+
+/**
+ * Composição aprovada: Platina com capa quadrada na lateral inferior
+ * direita e centro limpo (rascunho, usuário 2026-12-25); Ouro como
+ * estava, capa redonda no centro, só mais nítida. Nome DISCO DE
+ * OURO/PLATINA em letras elegantes legíveis embaixo.
+ */
+fun drawTrophyComposition(
+    c: Canvas, cx: Float, cy: Float, r: Float,
+    platina: Boolean, art: Bitmap?, p: Paint, showName: Boolean = true
+) {
+    drawAwardDisc(c, cx, cy, r, platina, art, p)
+    if (showName) drawDiscName(c, cx, cy + r * 1.42f, r, platina, p)
+}
+
+/** Disco de Platina (Início, Conquistas, celebração): capa lateral. */
+class MedalView(
+    ctx: Context, artIn: Bitmap?, artFile: String? = null,
+    fallbackFile: String? = null, private val showName: Boolean = true
+) : View(ctx) {
+    private var art: Bitmap? = artIn ?: Net.cachedBitmap(artFile, 768)
+        ?: Net.cachedBitmap(fallbackFile, 768)
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    init {
+        // arte decodifica fora da tela; navegar não espera o disco.
+        // Se o arquivo principal não existe/falha, a reserva entra —
+        // a capa lateral nunca fica vazia havendo imagem da banda.
+        if (art == null && artFile != null)
+            Net.loadBitmapAsync(ctx, artFile, 768, this) { art = it; invalidate() }
+        if (art == null && fallbackFile != null && fallbackFile != artFile)
+            Net.loadBitmapAsync(ctx, fallbackFile, 768, this) {
+                if (art == null) { art = it; invalidate() }
+            }
+    }
     override fun onDraw(c: Canvas) {
-        val cx = width / 2f
-        val r = min(width * 0.44f, height * 0.38f)
-        val cy = height * 0.42f
-        if (!drawIllustratedDisc(context, c, cx, cy, r, true, art, p))
-            drawPlatinumDisc(c, cx, cy, r, art, p)
-        drawPlatinaRibbon(c, cx, cy + r * 0.82f, r, p)
+        // disco + capa lateral + nome PLATINA sempre dentro da view
+        val (cx, cy, r) = TrophyLayout.platinaFit(
+            width.toFloat(), height.toFloat(), showName
+        )
+        drawTrophyComposition(c, cx, cy, r, true, art, p, showName)
     }
 }
 
-/** Compatibilidade: disco de platina com faixa (compartilhar). */
+/** Compatibilidade: composição de platina (compartilhar). */
 fun drawMedal(c: Canvas, cx: Float, cy: Float, r: Float, art: Bitmap?, p: Paint) {
-    drawPlatinumDisc(c, cx, cy, r, art, p)
-    drawPlatinaRibbon(c, cx, cy + r * 0.82f, r, p)
+    drawTrophyComposition(c, cx, cy, r, true, art, p, showName = true)
 }
 
-/** Ícone de conquista: disco de ouro ou disco de platina. */
-class TrophyIconView(ctx: Context, val platina: Boolean, val art: Bitmap? = null) : View(ctx) {
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+/**
+ * Ícone de conquista: Platina com capa lateral; Ouro como estava
+ * (capa redonda no centro), só mais nítido. [fallbackFile] é a
+ * reserva (foto da banda) se a capa do álbum não carregar.
+ */
+class TrophyIconView(
+    ctx: Context, val platina: Boolean, artIn: Bitmap? = null,
+    artFile: String? = null, fallbackFile: String? = null
+) : View(ctx) {
+    private var art: Bitmap? = artIn ?: Net.cachedBitmap(artFile, 512)
+        ?: Net.cachedBitmap(fallbackFile, 512)
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    init {
+        if (art == null && artFile != null)
+            Net.loadBitmapAsync(ctx, artFile, 512, this) { art = it; invalidate() }
+        if (art == null && fallbackFile != null && fallbackFile != artFile)
+            Net.loadBitmapAsync(ctx, fallbackFile, 512, this) {
+                if (art == null) { art = it; invalidate() }
+            }
+    }
     override fun onDraw(c: Canvas) {
-        val cx = width / 2f
-        // nome embaixo quando há tamanho para ler; ícone pequeno, só o disco
-        val showName = height >= 60 * resources.displayMetrics.density
-        val r = min(width, height) * if (showName) 0.38f else 0.46f
-        val cy = if (showName) height * 0.42f else height / 2f
-        if (!drawIllustratedDisc(context, c, cx, cy, r, platina, art, p))
-            drawAwardDisc(c, cx, cy, r, platina, art, p)
-        if (showName) drawDiscName(c, cx, cy + r * 1.42f, r, platina, p)
+        // nome elegante quando há tamanho para ler; ícone pequeno, disco+capa
+        val showName = height >= 72 * resources.displayMetrics.density
+        if (platina) {
+            val (cx, cy, r) = TrophyLayout.platinaFit(
+                width.toFloat(), height.toFloat(), showName
+            )
+            drawTrophyComposition(c, cx, cy, r, true, art, p, showName)
+        } else {
+            val cx = width / 2f
+            val r = min(width * 0.44f, height / if (showName) 2.62f else 2.05f)
+            val cy = r + height * 0.02f
+            drawTrophyComposition(c, cx, cy, r, false, art, p, showName)
+        }
     }
 }
 
@@ -697,6 +860,11 @@ class TabPagerView(ctx: Context) : HorizontalScrollView(ctx) {
     var currentPage = 0
         private set
     private var pageCount = 0
+    // Encaixe inicial pendente: pager novo nasce sem largura (setPages
+    // antes do layout); sem aplicar o encaixe quando a largura chega,
+    // ele fica em scrollX=0 = Início, com o menu marcando a aba certa
+    // (bug 2026-12-24) e o deslize atravessa abas = "sobreposição".
+    private var pendingSnap = false
 
     private val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
     private val minFling = ViewConfiguration.get(ctx).scaledMinimumFlingVelocity.toFloat()
@@ -715,6 +883,12 @@ class TabPagerView(ctx: Context) : HorizontalScrollView(ctx) {
         // cortado à direita e encaixe no meio entre abas (v2.1.2).
         isFillViewport = false
         overScrollMode = OVER_SCROLL_NEVER
+        // páginas recortadas na própria largura: conteúdo de uma aba
+        // nunca desenha por cima da vizinha durante o deslize
+        clipChildren = true
+        clipToPadding = true
+        strip.clipChildren = true
+        strip.clipToPadding = true
         setBackgroundColor(Color.TRANSPARENT)
         addView(strip, LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
@@ -725,7 +899,9 @@ class TabPagerView(ctx: Context) : HorizontalScrollView(ctx) {
         strip.removeAllViews()
         pageCount = pages.size
         currentPage = initial.coerceIn(0, maxOf(0, pageCount - 1))
+        pendingSnap = true
         for (page in pages) {
+            if (page is ViewGroup) { page.clipChildren = true; page.clipToPadding = true }
             // largura EXATA da página (onMeasure corrige antes de medir
             // quando o viewport ainda não é conhecido); nunca MATCH_PARENT
             // nem WRAP_CONTENT dentro da faixa horizontal
@@ -733,7 +909,31 @@ class TabPagerView(ctx: Context) : HorizontalScrollView(ctx) {
                 pageWidth, ViewGroup.LayoutParams.MATCH_PARENT
             ))
         }
-        if (pageWidth > 0) scrollTo(PagerLayout.snapOffsetPx(currentPage, pageWidth, pageCount), 0)
+        applyPendingSnap()
+    }
+
+    /** Aplica o encaixe pendente assim que há largura e layout. */
+    private fun applyPendingSnap() {
+        if (PagerLayout.pendingSnapOffset(
+                pendingSnap, currentPage, pageWidth, pageCount, dragging
+            ) == null
+        ) return
+        // post: depois do layout da faixa, senão o scroll é limitado a 0
+        post {
+            val off = PagerLayout.pendingSnapOffset(
+                pendingSnap, currentPage, pageWidth, pageCount, dragging
+            ) ?: return@post
+            scrollTo(off, 0)
+            if (scrollX == off) {
+                pendingSnap = false
+                onPageScrolled?.invoke(currentPage.toFloat())
+            }
+        }
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        applyPendingSnap()
     }
 
     /**
@@ -764,26 +964,56 @@ class TabPagerView(ctx: Context) : HorizontalScrollView(ctx) {
         )
     }
 
-    // garante o encaixe exato mesmo se a animação for interrompida
-    private val snapCheck = Runnable {
-        if (!dragging && pageWidth > 0) {
+    // garante o encaixe exato quando a animação ASSENTA (posição
+    // parada), nunca cortando seco no meio do deslize
+    private var lastSnapScrollX = -1
+    private val snapCheck = object : Runnable {
+        override fun run() {
+            if (dragging || pageWidth <= 0) return
             val target = PagerLayout.snapOffsetPx(currentPage, pageWidth, pageCount)
-            if (scrollX != target) scrollTo(target, 0)
-            onPageScrolled?.invoke(currentPage.toFloat())
+            if (scrollX == target) {
+                onPageScrolled?.invoke(currentPage.toFloat())
+                return
+            }
+            if (scrollX == lastSnapScrollX) {
+                scrollTo(target, 0)
+                onPageScrolled?.invoke(currentPage.toFloat())
+                return
+            }
+            lastSnapScrollX = scrollX
+            postDelayed(this, 60)
         }
     }
 
-    /** Vai para a aba (menu inferior): desliza animando quando já tem largura. */
+    /**
+     * Vai para a aba (menu inferior). Aba vizinha desliza animando;
+     * aba distante vai DIRETO (salto seco, sem atravessar as do meio
+     * — usuário, 2026-12-25: Início→Perfil passava por Bandas e
+     * Conquistas, travando e sobrepondo telas). Deslize do dedo
+     * continua de uma em uma (onTouchEvent/pagerTargetPage).
+     */
+    fun isSettled(): Boolean =
+        !dragging && (pageWidth <= 0 || PagerLayout.isSnapped(scrollX, pageWidth))
+
     fun goToPage(page: Int, animate: Boolean) {
         val target = page.coerceIn(0, maxOf(0, pageCount - 1))
+        val from = currentPage
         currentPage = target
         removeCallbacks(snapCheck)
+        // sem largura ainda: encaixe fica pendente p/ o layout aplicar
+        pendingSnap = pageWidth <= 0
         if (pageWidth > 0) {
             val offset = PagerLayout.snapOffsetPx(target, pageWidth, pageCount)
-            if (animate) {
+            if (PagerLayout.shouldAnimateMenuJump(from, target, animate)) {
                 smoothScrollTo(offset, 0)
-                postDelayed(snapCheck, 450)
-            } else scrollTo(offset, 0)
+                lastSnapScrollX = -1; postDelayed(snapCheck, 60)
+            } else {
+                // salto direto: para qualquer animação em andamento
+                // e encaixa já na aba de destino
+                smoothScrollTo(offset, 0)
+                scrollTo(offset, 0)
+                onPageScrolled?.invoke(target.toFloat())
+            }
         }
         onPageSelected?.invoke(target)
     }
@@ -791,15 +1021,20 @@ class TabPagerView(ctx: Context) : HorizontalScrollView(ctx) {
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         val newWidth = PagerLayout.pageWidthPx(w, paddingLeft + paddingRight)
-        if (newWidth > 0 && newWidth != pageWidth) {
+        if (newWidth > 0 && w != oldw) {
+            // NÃO comparar com pageWidth: o onMeasure já atualizou
+            // pageWidth antes daqui, e a comparação antiga nunca
+            // reencaixava — pager novo ficava no Início (bug 2026-12-24)
             pageWidth = newWidth
             for (i in 0 until strip.childCount) {
                 val lp = strip.getChildAt(i).layoutParams
                 lp.width = newWidth; lp.height = ViewGroup.LayoutParams.MATCH_PARENT
                 strip.getChildAt(i).layoutParams = lp
             }
-            // rotação/redimensionamento: reencaixa na aba atual, sem animar
-            post { scrollTo(PagerLayout.snapOffsetPx(currentPage, pageWidth, pageCount), 0) }
+            // nascimento/rotação/redimensionamento: reencaixa na aba
+            // atual, sem animar (arrastando, o gesto manda)
+            if (!dragging) pendingSnap = true
+            applyPendingSnap()
         }
     }
 
@@ -833,8 +1068,17 @@ class TabPagerView(ctx: Context) : HorizontalScrollView(ctx) {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.x; downY = ev.y
+                // gesto novo durante animação: assenta já na aba mais
+                // próxima (sem rolagem horizontal correndo junto)
+                if (pageWidth > 0 && !PagerLayout.isSnapped(scrollX, pageWidth)) {
+                    val settled = PagerLayout.indicatorPage(scrollX, pageWidth, pageCount)
+                    currentPage = settled
+                    scrollTo(PagerLayout.snapOffsetPx(settled, pageWidth, pageCount), 0)
+                    onPageScrolled?.invoke(settled.toFloat())
+                }
                 startPage = currentPage
                 dragging = false
+                pendingSnap = false
                 removeCallbacks(snapCheck)
                 tracker?.recycle(); tracker = VelocityTracker.obtain()
                 tracker?.addMovement(ev)
