@@ -1,8 +1,13 @@
 # Contribuindo com o ZeraDisco
 
-Obrigado pelo interesse! O ZeraDisco é um app Android pequeno, em Java nativo
+Obrigado pelo interesse! O ZeraDisco é um app Android pequeno, em Kotlin
 sem Gradle, feito para registrar discografias ouvidas e conquistar Discos de
 Ouro e Platinas.
+
+Toda contribuição chega como proposta — issue para bugs e sugestões, pull
+request para código — e só entra no repositório depois de revisão e
+aprovação. Ninguém precisa (nem deve) enviar dados pessoais, senhas ou
+tokens em issues e pull requests.
 
 ## Antes de começar
 

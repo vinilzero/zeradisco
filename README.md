@@ -93,12 +93,21 @@ O APK sai em `build/ZeraDisco.apk`. Para assinar com a sua chave, copie
 `keystore.properties.example` para `keystore.properties` (ignorado pelo
 git) e ajuste. **Nunca versione a keystore nem as senhas.**
 
+## Contribua
+
+Quem se interessar pode contribuir! Achou um bug ou tem uma sugestão?
+Abra uma **issue** descrevendo o problema ou a ideia. Quer mandar código?
+Faça um fork e abra um **pull request** com a sua proposta.
+
+Nada entra direto no repositório: toda contribuição chega como proposta
+(issue ou pull request) e só é incorporada depois de revisão e aprovação.
+O passo a passo está em [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Licença
 
-MIT — veja [LICENSE](LICENSE). Contribuições são bem-vindas: veja
-[CONTRIBUTING.md](CONTRIBUTING.md).
+MIT — veja [LICENSE](LICENSE).
 
 ## Testes
 
-`./tests/run.sh` roda a suíte (358 verificações) sem rede: fixtures e
+`./tests/run.sh` roda a suíte (360 verificações) sem rede: fixtures e
 stubs ficam no repositório em `tests/`.

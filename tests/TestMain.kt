@@ -1,4 +1,4 @@
-import br.com.primecell.registrodealbuns.*
+import app.zeradisco.*
 import android.content.Context
 import org.json.JSONObject
 import java.io.File
@@ -312,8 +312,8 @@ fun main(args: Array<String>) {
         MainLayout.GEAR_TOUCH_DP == 48 && MainLayout.GEAR_DRAW_DP == 21)
     // estrutura no código-fonte: alturas explícitas, ordem topo->conteúdo->menu
     val rootDir = fixtures.absoluteFile.parentFile.parentFile
-    val mainSrc = File(rootDir, "app/src/main/kotlin/br/com/primecell/registrodealbuns/MainActivity.kt").readText()
-    val viewsSrc = File(rootDir, "app/src/main/kotlin/br/com/primecell/registrodealbuns/Views.kt").readText()
+    val mainSrc = File(rootDir, "app/src/main/kotlin/app/zeradisco/MainActivity.kt").readText()
+    val viewsSrc = File(rootDir, "app/src/main/kotlin/app/zeradisco/Views.kt").readText()
     check("fonte: indicador sem MATCH_PARENT de altura",
         !mainSrc.contains("FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT)"))
     check("fonte: menu com altura MainLayout", mainSrc.contains("dp(MainLayout.MENU_OUTER_DP)"))
@@ -636,7 +636,13 @@ fun main(args: Array<String>) {
         iconFg.contains("troféu") && iconFg.contains("#FFC21C"))
     check("ícone launcher: fundo roxo de show em degradê",
         iconBg.contains("gradient") && iconBg.contains("#2A1052"))
-    check("fonte: versão 2.4.0", mainSrc.contains("const val VERSION = \"2.4.0\""))
+    check("fonte: versão 2.4.1", mainSrc.contains("const val VERSION = \"2.4.1\""))
+    // pacote do código-fonte genérico; applicationId de cada build é
+    // parametrizado na build (manifest gerado), nunca fixo no fonte
+    check("fonte: pacote genérico app.zeradisco",
+        mainSrc.startsWith("package app.zeradisco"))
+    check("fonte: URI de compartilhamento usa o applicationId da build",
+        mainSrc.contains("content://\$packageName.fileprovider/"))
 
 
     // subgênero específico (tags) em pt-BR, sem inventar
@@ -655,7 +661,7 @@ fun main(args: Array<String>) {
     check("subgênero específico detectado",
         Subgenre.isSpecific("Rock progressivo") && !Subgenre.isSpecific("Rock"))
     check("fonte: gênero usa tags do MusicBrainz",
-        File(rootDir, "app/src/main/kotlin/br/com/primecell/registrodealbuns/Import.kt")
+        File(rootDir, "app/src/main/kotlin/app/zeradisco/Import.kt")
             .readText().contains("Subgenre.pick(tags, broad)"))
     check("fonte: Perfil rotula subgênero e capas nos tops",
         mainSrc.contains("SUBGÊNERO MAIS OUVIDO") &&
@@ -859,8 +865,8 @@ fun main(args: Array<String>) {
             "Thick as a Brick", "A Passion Play", "War Child",
             "Songs from the Wood", "Heavy Horses", "Stormwatch",
             "The Zealot Gene", "RökFlöte").none { isNonStudio(it) })
-    check("fonte: versao 2.4.0 no app",
-        mainSrc.contains("const val VERSION = \"2.4.0\""))
+    check("fonte: versao 2.4.1 no app",
+        mainSrc.contains("const val VERSION = \"2.4.1\""))
 
 
     // ===== v2.2.4: dessincronia pager/menu ao voltar de item =====
@@ -1007,7 +1013,7 @@ fun main(args: Array<String>) {
         sEp.bands[0].albums.map { it.title } == listOf("Beyond Magnetic") &&
         sEp.bands[0].heardTracks == 1 && sEp.lastSpecialsRemoved == 1)
     val importSrc = File(rootDir,
-        "app/src/main/kotlin/br/com/primecell/registrodealbuns/Import.kt").readText()
+        "app/src/main/kotlin/app/zeradisco/Import.kt").readText()
     check("fonte: iTunes aceita EP curto e MusicBrainz busca album|ep",
         importSrc.contains("classifyCandidates") &&
         importSrc.contains("type=album%7Cep"))
@@ -1258,9 +1264,9 @@ fun main(args: Array<String>) {
         viewsSrc.contains("topReserve") && viewsSrc.contains("só extremos + hoje"))
     // desempenho/integridade
     check("v230 fonte: sync indexado, cache em bytes, UI guardada",
-        File(rootDir, "app/src/main/kotlin/br/com/primecell/registrodealbuns/Sync.kt")
+        File(rootDir, "app/src/main/kotlin/app/zeradisco/Sync.kt")
             .readText().contains("indexesByKey") &&
-        File(rootDir, "app/src/main/kotlin/br/com/primecell/registrodealbuns/Net.kt")
+        File(rootDir, "app/src/main/kotlin/app/zeradisco/Net.kt")
             .readText().contains("16L * 1024 * 1024") &&
         mainSrc.contains("postUi") && mainSrc.contains("dirtyPages"))
     check("v230 live/acoustic version fora, Masters of Reality dentro",
@@ -1310,7 +1316,7 @@ fun main(args: Array<String>) {
     check("v240 fonte: capa ausente usa reserva que existe",
         mainSrc.contains("existingFile(album.cover)") &&
         viewsSrc.contains("fallbackFile") &&
-        File(rootDir, "app/src/main/kotlin/br/com/primecell/registrodealbuns/Net.kt")
+        File(rootDir, "app/src/main/kotlin/app/zeradisco/Net.kt")
             .readText().contains("fila de callbacks"))
 
     // classificação pelo tipo OFICIAL, não pelo nome
@@ -1426,7 +1432,7 @@ fun main(args: Array<String>) {
     check("v240 fonte: aviso de migração + cópia de segurança",
         mainSrc.contains("result.specialsRemoved") &&
         mainSrc.contains("Cópia de segurança guardada") &&
-        File(rootDir, "app/src/main/kotlin/br/com/primecell/registrodealbuns/Store.kt")
+        File(rootDir, "app/src/main/kotlin/app/zeradisco/Store.kt")
             .readText().contains("backup-antes-limpeza-"))
 
 

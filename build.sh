@@ -9,6 +9,11 @@
 # Assinatura: copie keystore.properties.example para keystore.properties
 # (ignorado pelo git) e ajuste. Sem esse arquivo, uma keystore de
 # desenvolvimento é gerada localmente. NUNCA versione a keystore/senhas.
+#
+# applicationId: o padrão público é app.zeradisco. Quem já tem o app
+# instalado com outro identificador (atualização por cima, sem perder
+# dados) define applicationId=<seu identificador> no keystore.properties
+# local ou APPLICATION_ID no ambiente; esse valor nunca vai para o git.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -20,16 +25,30 @@ ANDROID_JAR="$SDK/platforms/android-34/android.jar"
 KOTLINC="${KOTLINC:-$(command -v kotlinc || echo "$HOME/workspace/tools/kotlinc/bin/kotlinc")}"
 KOTLIN_HOME="$(dirname "$(dirname "$KOTLINC")")"
 KOTLIN_STDLIB="$KOTLIN_HOME/lib/kotlin-stdlib.jar"
-VERSION_CODE="${VERSION_CODE:-32}"
-VERSION_NAME="${VERSION_NAME:-2.4.0}"
+VERSION_CODE="${VERSION_CODE:-33}"
+VERSION_NAME="${VERSION_NAME:-2.4.1}"
 OUT_APK="${OUT_APK:-build/ZeraDisco.apk}"
+rm -rf build/gen build/classes build/dex
 mkdir -p build/gen build/classes build/dex "$(dirname "$OUT_APK")"
+
+# applicationId da build (padrão público genérico; ver cabeçalho)
+APP_ID="${APPLICATION_ID:-}"
+if [ -z "$APP_ID" ] && [ -f keystore.properties ]; then
+  APP_ID=$(sed -n 's/^applicationId=//p' keystore.properties)
+fi
+APP_ID="${APP_ID:-app.zeradisco}"
+# Manifest da build: package e authorities acompanham o applicationId;
+# os nomes das classes continuam app.zeradisco.* (pacote do código-fonte).
+sed -e "s|package=\"app.zeradisco\"|package=\"$APP_ID\"|" \
+    -e "s|android:authorities=\"app.zeradisco.fileprovider\"|android:authorities=\"$APP_ID.fileprovider\"|" \
+  app/src/main/AndroidManifest.xml > build/AndroidManifest.xml
+echo "applicationId: $APP_ID"
 
 # 1) recursos
 "$BT/aapt2" compile --dir app/src/main/res -o build/res.zip
 "$BT/aapt2" link -o build/unsigned.apk \
   -I "$ANDROID_JAR" \
-  --manifest app/src/main/AndroidManifest.xml \
+  --manifest build/AndroidManifest.xml \
   --java build/gen \
   --min-sdk-version 26 --target-sdk-version 34 \
   --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \

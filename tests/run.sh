@@ -12,10 +12,10 @@ fi
 rm -rf "$OUT"; mkdir -p "$OUT"
 javac -d "$OUT" $(find tests/stubs -name '*.java')
 "$KOTLINC" -classpath "tests/lib/json.jar:$OUT" -jvm-target 1.8 -include-runtime -d build/tests.jar \
-  app/src/main/kotlin/br/com/primecell/registrodealbuns/Models.kt \
-  app/src/main/kotlin/br/com/primecell/registrodealbuns/Net.kt \
-  app/src/main/kotlin/br/com/primecell/registrodealbuns/Store.kt \
-  app/src/main/kotlin/br/com/primecell/registrodealbuns/Sync.kt \
-  app/src/main/kotlin/br/com/primecell/registrodealbuns/Import.kt \
+  app/src/main/kotlin/app/zeradisco/Models.kt \
+  app/src/main/kotlin/app/zeradisco/Net.kt \
+  app/src/main/kotlin/app/zeradisco/Store.kt \
+  app/src/main/kotlin/app/zeradisco/Sync.kt \
+  app/src/main/kotlin/app/zeradisco/Import.kt \
   tests/TestMain.kt
 java -cp "$OUT:build/tests.jar:tests/lib/json.jar" TestMainKt tests/fixtures
